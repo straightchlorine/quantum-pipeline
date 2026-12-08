@@ -65,8 +65,6 @@ class AvroInterfaceBase(ABC, Generic[T]):
     def _convert_to_numpy(self, obj: Any) -> Any:
         if isinstance(obj, list):
             return np.array([self._convert_to_primitives(item) for item in obj])
-        if hasattr(obj, 'tolist'):
-            return obj.tolist()
         return obj
 
     def to_avro_bytes(self, obj: T) -> bytes:
@@ -415,7 +413,7 @@ class MoleculeInfoInterface(AvroInterfaceBase[MoleculeInfo]):
 
         # nested; needs to be flattened
         coords = mol['coords']
-        if not isinstance(coords[0], list):
+        if coords and not isinstance(coords[0], list):
             coords = np.array(coords).reshape(-1, 3).tolist()
 
         masses = mol.get('masses')
