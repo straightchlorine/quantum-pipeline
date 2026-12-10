@@ -6,36 +6,46 @@ description: "How VQE estimates molecular ground-state energies: ansatz choices,
 # Variational Quantum Eigensolver
 
 The Variational Quantum Eigensolver (VQE) is a hybrid quantum-classical algorithm
-for approximating the ground-state energy of a quantum system. Originally
-proposed by Peruzzo et al. (2014), VQE combines parameterized quantum circuits
-with classical optimization to find the lowest eigenvalue of a molecular
-Hamiltonian.
+that approximates the ground-state energy of any given Hamiltonian. Here, the electronic
+Hamiltonian of a molecule at fixed nuclear positions.
 
-Its shallow circuit depth makes it practical for near-term quantum devices in the NISQ era.
-
-For a thorough treatment, see Tilly et al. (2022) and the
-[Qiskit VQE tutorial](https://learning.quantum.ibm.com/tutorial/variational-quantum-eigensolver).
+Originally proposed by Peruzzo et al. (2014). For a thorough explanation,
+see Tilly et al. (2022) and the [Qiskit VQE tutorial](https://learning.quantum.ibm.com/tutorial/variational-quantum-eigensolver).
 
 ## Algorithm Overview
 
-The VQE algorithm operates as an iterative loop between a quantum processor (or
-simulator) and a classical optimizer:
+The VQE algorithm operates as a loop between a quantum processor/simulator and
+a classical optimizer:
 
-1. **Initialization** - Select a molecular system, basis set, and ansatz.
-   Initialize the variational parameters \(\theta\) (randomly or via
-   Hartree-Fock pre-optimization).
+1. **Initialization** - Select a molecule, basis set, and ansatz.
+   Initialize the variational parameters \(\theta\).
+    - \(\theta\) - the vector of the parameters the algorithm will run and optimize
+        the quantum circuit on. Random and Hartree-Fock initialization supported.
 
-2. **State Preparation** - Execute the parameterized quantum circuit (ansatz)
-   to prepare the trial state \(\lvert \psi(\theta) \rangle\).
+2. **State vector preparation** - Execute the quantum circuit, with parameters \(\theta\).
+    - This is a state vector, noted as \(\lvert \psi(\theta) \rangle\).
+    - Referred to as an ansatz - an educated guess as to where the minimum
+        the algorithm is seeking resides.
 
 3. **Energy Measurement** - Evaluate the expectation value
-   \(\langle \psi(\theta) | \hat{H} | \psi(\theta) \rangle\) by decomposing
-   the Hamiltonian into a sum of Pauli operators. On the local simulator the
-   expectation value is computed exactly from the statevector by default, with
-   no sampling. `--shots N` samples a finite number of shots instead. A local
-   exact run with a gradient optimizer and at most 16 qubits takes the analytic
-   path, which gets the energy and its gradient from one statevector pass (see
-   [`--exact`](../usage/configuration.md#-exact)).
+\(\langle \psi(\theta) | \hat{H} | \psi(\theta) \rangle\).
+    - This notation can be understood as follows:
+        - *Starting with a parametrized state vector, apply the molecule's Hamiltonian
+        operator to get a new vector. Then take the overlap of the original
+        state with that new vector. The result is the state's average energy.*
+
+        - *If two point in the same direction (new vector is the original scaled
+        by a number), this state is an energy eigenstate, a state with definitive
+        energy. Algorithm seeks the lowest such energy - the ground state*
+
+    - Hamiltonian operator \(\hat{H}\) applies the Hamiltonian \(H\) on a state vector,
+        returning another vector.
+
+    - Hamiltonian is an energy blueprint of a molecule. For a given run it stays
+        fixed. It is built from molecule and a given **basis set**.
+
+    - Basis set is a *resolution* of that blueprint. It defines a *set) of *basic* building
+        blocks (*functions*) that one can approximate the shape of the electron cloud with.
 
 4. **Classical Optimization** - Feed the measured energy back to a classical
    optimizer, which proposes updated parameters \(\theta'\). The pipeline
@@ -199,11 +209,11 @@ global minimum.
 ### Random Initialization
 
 The default strategy initializes parameters from a uniform random distribution
-over \([0, 2\pi)\). This is simple and unbiased, but it is the primary source
-of poor convergence in the thesis experiments. Random starting points frequently
-land in regions far from the ground state, and local optimizers cannot escape
-the resulting local minima. The problem worsens with system size: more
-parameters mean a larger search space and more local minima to get trapped in.
+over \([0, 2\pi)\). This is simple and unbiased, but it rarely reaches the exact
+energy. In the October 2026 rerun, 36 of 66 random-start runs stopped on the
+Hartree-Fock plateau, 8 reached FCI (H\(_2\) only), 12 landed in a wrong
+electron-number sector (HeH\(^+\)) and 10 stopped elsewhere. See
+[Benchmarking](benchmarking.md#why-runs-stop-on-the-plateau).
 
 Sampling every parameter over a full period is also the worst case for
 trainability. See
@@ -224,6 +234,13 @@ minimum in the third.
 The plateau reached by `hf` in those runs is the stall described under
 [Hartree-Fock Initialization](#hartree-fock-initialization), which also gives
 the measured rates and the remedies.
+
+Across six molecules at STO-3G (analytic lane, L-BFGS-B, seeds 1-3, 18 runs), the
+HF start reached FCI in 1 run and mostly stayed on the Hartree-Fock plateau. It
+needed 1.3-12x fewer evaluations but more wall time. At 20 qubits (H2 in
+cc-pVDZ) no run reached FCI, and the HF start needed 17.3% fewer evaluations
+plus 6.3 h of pre-optimisation at fidelity 0.956. See
+[Benchmarking](benchmarking.md#hartree-fock-start-at-sto-3g).
 
 ### Hartree-Fock Initialization
 
@@ -276,9 +293,10 @@ out, so check the final energy against the Hartree-Fock value.
   to random initialization, with a warning, only when no Hartree-Fock data is
   available.
 - The pre-optimization itself takes time (COBYLA, up to 1000 iterations per
-  attempt, up to 10 attempts), though this is typically small relative to the
-  main VQE optimization.
-- Fidelity degrades with system size.
+  attempt, up to 10 attempts), though in the October 2026 rerun it cost more time
+  than the VQE it saves at STO-3G, and 6.3 h at 20 qubits.
+- Fidelity degrades with system size: 0.990550 to 1.000000 at STO-3G and 0.956
+  at 20 qubits (H2 in cc-pVDZ).
 
 **Verification results from v2.0.0 (H2, 6-31G basis, L-BFGS-B):**
 
@@ -303,8 +321,10 @@ the potential and the current limitations of the approach.
 The optimizer ran for approximately 650 iterations (H\(_2\)) and 630 iterations
 (HeH\(^+\)) on average for 4-qubit systems, and 1,500-2,700 iterations for
 larger molecules (12-16 qubits). In most cases, the optimizer was terminated
-without reaching the known ground-state energy - the runs show the optimizer
-exploring the landscape and getting trapped in local minima.
+without reaching the known ground-state energy. The October 2026 rerun, with
+exact energies and fixed seeds, found that most runs stop on the Hartree-Fock
+plateau rather than in local minima (see
+[Benchmarking](benchmarking.md#why-runs-stop-on-the-plateau)).
 
 #### Why the Results Fall Short
 
@@ -317,17 +337,23 @@ from its starting point - not necessarily the global minimum.
   one of three H\(_2\) runs approaching the -1.117 Ha total HF/STO-3G energy
   (Szabo & Ostlund 1996, p.108) while the other two settle in shallower local
   minima.
-- **Larger molecules (H\(_2\)O, 14 qubits, 112 parameters):** Random starting
-  points produced relative errors of 9-25% in the benchmarking results.
+- **Larger molecules (LiH to NH\(_3\), 12 to 16 qubits):** in the October 2026
+  rerun, random-start runs mostly stopped on the Hartree-Fock plateau, which
+  recovers none of the correlation energy. LiH seed 1 stops 20.4 mHa above FCI
+  and NH\(_3\) seed 1 stops 65.2 mHa above FCI.
 
 EfficientSU2 does not preserve particle number or spin symmetry. The optimizer
 can therefore explore states outside the correct particle-number sector, and a
 VQE energy can in principle fall below the exact Full CI value. The variational
 bound still holds, but against the wrong reference.
-No confirmed case has turned up in the current runs.
+This happens: 12 of 66 random-start runs in the October 2026 rerun (HeH\(^+\))
+landed in a wrong electron-number sector, about 162 mHa below FCI. An energy
+below FCI is a fault, not a success.
 
 Hardware-efficient ansatze are also susceptible to **barren plateaus** - regions
-where gradients vanish exponentially with system size (McClean et al. 2018).
+where gradients vanish exponentially with system size (McClean et al. 2018). The October 2026 rerun found none at 4 to 16 qubits
+with 2 repetitions: the gradient at the random start grows with the molecule,
+and runs end at a stationary point, not on a barren plateau.
 
 ### v2.0.0 Verification
 
@@ -343,7 +369,8 @@ table is in the [Changelog](../changelog.md#200). Key observations:
   L-BFGS-B all reached about -1.84 Ha.
 - **Basis set + init interaction is significant.** L-BFGS-B with random init
   on 6-31G produced +2.101 Ha for H2 (a poor local minimum). The same optimizer
-  with HF init on 6-31G reached -1.857 Ha.
+  with HF init on 6-31G reached -1.857 Ha. These are single runs, and 6-31G was not part of the
+  October 2026 rerun.
 - **The ExcitationPreserving row predates the fix.** Powell with
   ExcitationPreserving reached only -0.005 Ha for H2 in 30 iterations. At the
   time the circuit was built without a Hartree-Fock initial state and with
