@@ -47,19 +47,10 @@ a classical optimizer:
     - Basis set is a *resolution* of that blueprint. It defines a *set) of *basic* building
         blocks (*functions*) that one can approximate the shape of the electron cloud with.
 
-4. **Classical Optimization** - Feed the measured energy back to a classical
-   optimizer, which proposes updated parameters \(\theta'\). The pipeline
-   supports multiple optimizers via
-   [`scipy.optimize.minimize`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize.html) -
-   see [Optimizers](../usage/optimizers.md) for details.
+4. **Classical Optimization** - Feed the measured energy back to a classical optimizer, returning updated parameters \(\theta'\).
 
-5. **Convergence Check** - Stop when the optimizer's own stopping criterion
-   fires at the configured threshold (e.g., \(10^{-6}\)), or when the
-   evaluation budget runs out. Otherwise, return to step 2. That threshold is
-   not an error bar on the energy; each optimizer tests its own stopping
-   criterion. Whichever way the loop ends, the run
-   reports the lowest energy actually evaluated together with the parameters
-   that produced it, not the optimizer's final point.
+5. **Convergence Check** - Stop when the optimizer's own stopping criterion fires at the configured threshold (e.g., \(10^{-6}\)),
+    or when the evaluation budget runs out. Otherwise return to step 2.
 
 ### Flowchart
 
