@@ -78,7 +78,7 @@
       15.999
     ],
     "description": "Carbon dioxide - linear, double bonds, atmospheric relevance",
-    "expected_qubits": 18,
+    "expected_qubits": 30,
     "complexity_level": 4,
     "experimental_bond_length_angstrom": 1.1621,
     "bond_angle_degrees": 180.0,
