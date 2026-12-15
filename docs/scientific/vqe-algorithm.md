@@ -210,7 +210,7 @@ A short classical search looks for angles at which the ansatz itself prepares
 the Hartree-Fock state. It maximises the fidelity, which measures how closely
 two states match (1 means identical). The number of attempts, their length and
 the fidelity at which the search stops are listed in
-[Benchmarking](benchmarking.md#hartree-fock-start-at-sto-3g).
+[Configuration](../usage/configuration.md#-init-strategy).
 
 #### Why Not Prepend the Circuit
 
