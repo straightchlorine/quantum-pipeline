@@ -127,8 +127,8 @@ The energies are reported in the logs and in the PDF report, not as a single
 is about -1.137 Ha; this run reaches -1.13728 Ha, the exact (FCI) value for this basis.
 The "Best energy" line is the electronic part only; the total energy is on the
 "Total energy" line. Timings and the exact iteration count vary by machine.
-Random initialization (the default) can settle in a higher local minimum, so the
-exact value varies between runs (see [Common issues](#common-issues)).
+Random initialization (the default) can stop above the exact energy, often at the
+Hartree-Fock energy, so the exact value varies between runs (see [Common issues](#common-issues)).
 
 ## Key parameters
 
@@ -216,7 +216,7 @@ This requires Kafka and Schema Registry to be running. If the broker is unreacha
 
 **Simulation takes too long?** Use fixed iterations instead of `--convergence`. Consider also starting with `sto3g` basis set for faster execution.
 
-**Results do not match reference energies?** Random initialization can trap the optimizer in local minima.
+**Results do not match reference energies?** Random initialization often stops on the Hartree-Fock plateau instead of the exact energy (see [Converged Energies](../scientific/benchmarking.md#converged-energies)).
 Try `--init-strategy hf --ansatz-reps 3` for Hartree-Fock-based initialization, or increase `--max-iterations`.
 With `hf` at the default 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
 
