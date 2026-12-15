@@ -315,11 +315,20 @@ place and Spark does not start.
 
 ## Scaling
 
+### Spark Workers
+
 Scale Spark workers with:
 
 ```bash
 docker compose --env-file .env -f compose/docker-compose.ml.yaml up -d --scale spark-worker=3
 ```
+
+Compose names the containers itself (`<project>-spark-worker-1` and so on), and
+each one registers with the master at `spark://spark-master:7077`. Every worker
+takes the memory limit and core count the service sets, so three workers need
+three times the resources of one.
+
+### Simulation Instances
 
 For additional simulation instances, add new service definitions with a unique
 `container_name`, appropriate GPU device assignment, and separate output volume
