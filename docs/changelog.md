@@ -10,6 +10,25 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## [2.5.2](https://github.com/straightchlorine/quantum-pipeline/releases/tag/2.5.2)
+
+Bug-fix release for IBM backend selection, noise models and reading VQE results back
+from the stream. Reported by [@ArthurShy](https://github.com/ArthurShy) in issues
+[#123](https://github.com/straightchlorine/quantum-pipeline/issues/123) to
+[#126](https://github.com/straightchlorine/quantum-pipeline/issues/126).
+
+### Fixes
+
+`--min-qubits` with `--ibm` now limits the choice to backends with at least that many
+qubits. Before, the value was ignored and any operational backend could be picked.
+
+`--noise` now fetches the named backend from IBM Quantum and builds its noise model.
+Before, every run with `--noise` stopped with "Failed to get the noise model".
+
+VQE results read back from the stream keep their parameters as NumPy arrays, and a
+molecule record with no coordinates no longer raises an error.
+
+---
 ## [2.5.1](https://github.com/straightchlorine/quantum-pipeline/releases/tag/2.5.1)
 
 Security patch release. Includes pinned dependencies and the Docker images.

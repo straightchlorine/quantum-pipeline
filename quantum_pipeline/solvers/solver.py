@@ -83,7 +83,7 @@ class Solver(ABC):
 
         try:
             self.logger.info(f'Initializing noise model based on {backend}...')
-            backend = provider.get_backend(backend)
+            backend = provider.backend(backend)
             noise_model = NoiseModel.from_backend(backend)
             self.logger.info('Initialized noise model.')
             self.logger.debug(f'Model:\n\n{noise_model}')
@@ -127,12 +127,19 @@ class Solver(ABC):
                 service = self._get_service()
                 config = self.backend_config
 
-                if config.min_num_qubits is not None and config.filters is not None:
+                kwargs = {
+                    k: v
+                    for k, v in (
+                        ('min_num_qubits', config.min_num_qubits),
+                        ('filters', config.filters),
+                    )
+                    if v is not None
+                }
+                if kwargs:
                     self.logger.info(f'Waiting for backend fitting the requirements: {config}...')
-                    backend = service.least_busy(operational=True, **config.to_dict())
                 else:
                     self.logger.info('Waiting for a least busy backend...')
-                    backend = service.least_busy(operational=True)
+                backend = service.least_busy(operational=True, **kwargs)
             except Exception as e:
                 self.logger.error(f'Failed to get backend:\n\n{self.backend_config.to_dict()}\n')
                 raise RuntimeError('Backend retrieval failed.') from e

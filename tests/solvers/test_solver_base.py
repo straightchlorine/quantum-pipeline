@@ -15,6 +15,7 @@ from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
+from qiskit_ibm_runtime import QiskitRuntimeService
 
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.solvers.solver import Solver
@@ -241,21 +242,34 @@ class TestGetNoiseModel:
         mock_provider = MagicMock()
         mock_get_service.return_value = mock_provider
         mock_backend_obj = MagicMock()
-        mock_provider.get_backend.return_value = mock_backend_obj
+        mock_provider.backend.return_value = mock_backend_obj
         mock_noise = MagicMock()
         mock_noise_model_cls.from_backend.return_value = mock_noise
 
         result = solver._get_noise_model('ibm_brisbane')
 
-        mock_provider.get_backend.assert_called_once_with('ibm_brisbane')
+        mock_provider.backend.assert_called_once_with('ibm_brisbane')
         mock_noise_model_cls.from_backend.assert_called_once_with(mock_backend_obj)
         assert result == mock_noise
+
+    @patch('quantum_pipeline.solvers.solver.NoiseModel')
+    @patch.object(Solver, '_get_service')
+    def test_uses_runtime_service_backend_method(
+        self, mock_get_service, mock_noise_model_cls, solver
+    ):
+        # Issue #124: QiskitRuntimeService has no get_backend, only backend.
+        service = MagicMock(spec=QiskitRuntimeService)
+        mock_get_service.return_value = service
+
+        solver._get_noise_model('ibm_brisbane')
+
+        service.backend.assert_called_once_with('ibm_brisbane')
 
     @patch.object(Solver, '_get_service')
     def test_failure_raises(self, mock_get_service, solver):
         mock_provider = MagicMock()
         mock_get_service.return_value = mock_provider
-        mock_provider.get_backend.side_effect = Exception('not found')
+        mock_provider.backend.side_effect = Exception('not found')
 
         with pytest.raises(RuntimeError):
             solver._get_noise_model('bad_backend')
@@ -307,6 +321,26 @@ class TestGetBackend:
             noise_model=fake_noise,
         )
         assert backend == mock_aer.return_value
+
+    @patch.object(Solver, '_get_service')
+    def test_remote_min_qubits_only_forwards_only_that_key(self, mock_svc, solver):
+        # a lone min_num_qubits must not be dropped or padded with other keys.
+        solver.backend_config = BackendConfig(
+            local=False,
+            min_num_qubits=5,
+            filters=None,
+            gpu=False,
+            gpu_opts=None,
+            optimization_level=1,
+            simulation_method='statevector',
+            noise=None,
+        )
+        mock_service = MagicMock()
+        mock_svc.return_value = mock_service
+
+        solver.get_backend()
+
+        mock_service.least_busy.assert_called_once_with(operational=True, min_num_qubits=5)
 
     @patch.object(Solver, '_get_service')
     def test_remote_with_filters(self, mock_svc, solver, remote_config_with_filters):

@@ -118,6 +118,14 @@ class TestAvroInterfaceBase(unittest.TestCase):
         result = self.interface._convert_to_numpy(data)
         self.assertTrue(np.array_equal(result, np.array([1, 2, 3])))
 
+    def test_convert_to_numpy_ndarray_and_none(self):
+        # Issue #125: ndarray in must be ndarray out; None passes through.
+        data = np.array([1.0, 2.0])
+        result = self.interface._convert_to_numpy(data)
+        self.assertIsInstance(result, np.ndarray)
+        self.assertTrue(np.array_equal(result, data))
+        self.assertIsNone(self.interface._convert_to_numpy(None))
+
     def test_to_avro_bytes(self):
         test_obj = Mock()
         test_obj.value = 42
@@ -570,6 +578,23 @@ class TestMoleculeInfoInterface(unittest.TestCase):
         self.assertEqual(deserialized.charge, 0)
         self.assertEqual(deserialized.units, DistanceUnit.ANGSTROM)
         self.assertTrue(np.array_equal(deserialized.masses, [1.0, 1.0]))
+
+    def test_deserialize_empty_coords(self):
+        """Issue #126: empty coords must stay empty instead of raising IndexError."""
+        data = {
+            'molecule_data': {
+                'symbols': [],
+                'coords': [],
+                'multiplicity': 1,
+                'charge': 0,
+                'units': 'angstrom',
+                'masses': None,
+            }
+        }
+
+        deserialized = self.interface.deserialize(data)
+
+        self.assertEqual(len(deserialized.coords), 0)
 
     def test_deserialize_flattened_coords(self):
         """Avro can deliver coords flattened; deserialize must reshape them back to (n_atoms, 3)."""
