@@ -11,7 +11,7 @@ SUPPORTED_OPTIMIZERS = {
     'TNC': 'Truncated Newton method for bound-constrained optimization.',
     'COBYLA': 'Constrained optimization by linear approximations.',
     'SLSQP': 'Sequential Least Squares Programming for constrained optimization.',
-    'Newton-CG': 'Newton conjugate gradient method; needs an analytic gradient, so it runs only with --exact on a local noiseless run.',
+    'Newton-CG': 'Newton conjugate gradient method; needs an analytic gradient, so it runs only on the analytic path (exact, local, no noise, no GPU, at most 16 qubits).',
     'trust-constr': 'Trust-region method for constrained optimization.',
 }
 

@@ -180,7 +180,7 @@ labels or bookkeeping, not features. Every other column at step k is computed
 from steps up to k of the same run.
 
 `converged` is the optimizer's success flag, not agreement with a reference
-energy: a run can converge onto a poor local minimum. See also the
+energy: a run can converge onto the Hartree-Fock plateau or another point above the exact energy. See also the
 [ML input contract](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/ml/schema.py).
 
 ## Incremental Processing

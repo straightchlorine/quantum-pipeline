@@ -575,11 +575,11 @@ more combinations are still being verified.
 | BFGS | sto-3g | hf | 40 | -1.838 | -4.224 | |
 | L-BFGS-B | sto-3g | hf | 30 | -1.838 | -4.218 | |
 | L-BFGS-B | 6-31g | random | 1029/1372 | +2.101 | -0.956 | H\(_2\) stuck in local min |
-| L-BFGS-B | 6-31g | hf | 50 | -1.857 | -4.294 | HF avoids local min |
+| L-BFGS-B | 6-31g | hf | 50 | -1.857 | -4.294 | HF start, single run |
 
 The last two rows are a good example of why initialization matters.
 L-BFGS-B with random init on 6-31g spent 1029 iterations to arrive at a
-positive energy for H\(_2\) - a barren plateau. The same setup with HF init
+positive energy for H\(_2\), a poor minimum. The same setup with HF init
 reached -1.857 Ha in 50 iterations.
 
 ---
@@ -589,8 +589,10 @@ reached -1.857 Ha in 50 iterations.
 ### Hartree-Fock Initialization
 
 The random parameter initialization used in prior versions (uniform
-\([0, 2\pi)\)) was identified as a major contributor to poor convergence
-(see [Experimental Observations](scientific/vqe-algorithm.md#experimental-observations)).
+\([0, 2\pi)\)) was thought at the time to be a major contributor to poor
+convergence. The October 2026 benchmark later found that runs from both starts
+stop on the same plateau (see
+[Why Runs Stop on the Plateau](scientific/benchmarking.md#why-runs-stop-on-the-plateau)).
 
 Version 1.4.0 adds `--init-strategy hf`, which attempts to start VQE
 from the classical Hartree-Fock solution instead.

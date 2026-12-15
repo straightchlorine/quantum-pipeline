@@ -55,8 +55,8 @@ COMPOSE_FILE = REPO_ROOT / "compose" / "docker-compose.ml.yaml"
 
 # Per-lane molecule files (pre-created, mounted into containers at ./data/)
 LANE_MOLECULE_FILES = {
-    "gpu1": "data/molecules.gpu1.json",   # NH3(16q), CO2(18q) - needs 6GB VRAM
-    "gpu2": "data/molecules.gpu2.json",   # LiH(8q), BeH2(12q), N2(10q), H2O(14q)
+    "gpu1": "data/molecules.gpu1.json",   # NH3(16q), CO2(30q) - needs 6GB VRAM
+    "gpu2": "data/molecules.gpu2.json",   # LiH(12q), BeH2(14q), N2(20q), H2O(14q)
     "cpu":  "data/molecules.cpu.json",    # H2(4q), HeH+(4q)
 }
 

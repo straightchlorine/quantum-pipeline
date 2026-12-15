@@ -53,7 +53,7 @@ by
 | VQE | `--convergence` | flag | `false` | Enable convergence-based stopping |
 | VQE | `--threshold` | float | `1e-6` | Convergence threshold (Hartree) |
 | VQE | `--optimizer` | choice | `L-BFGS-B` | Optimization algorithm |
-| VQE | `--init-strategy` | choice | `random` | Parameter init (`random`, `hf`); `hf` with `EfficientSU2` needs `--ansatz-reps 3`, see [below](#-init-strategy) |
+| VQE | `--init-strategy` | choice | `random` | Parameter init (`random`, `hf`); `hf` with `EfficientSU2` can stall at 2 repetitions, so prefer `--ansatz-reps 3`, see [below](#-init-strategy) |
 | VQE | `--seed` | int | `None` | Random seed for reproducibility |
 | Output | `--output-dir` | path | `./gen` | Output directory; currently has no effect, output goes to `gen/` |
 | Output | `--log-level` | choice | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
@@ -149,8 +149,10 @@ and a more expressive circuit, but longer optimization. Default: `2`.
 
 ### `--ibm`
 
-Switch from local Aer simulator to IBM Quantum backend. Requires
-`IBM_RUNTIME_TOKEN` and `IBM_RUNTIME_INSTANCE` environment variables.
+Switch from local Aer simulator to IBM Quantum backend. Requires the
+`IBM_RUNTIME_CHANNEL`, `IBM_RUNTIME_INSTANCE` and `IBM_RUNTIME_TOKEN` environment
+variables; the channel is `ibm_quantum`, `ibm_cloud` or `local`, and the run stops
+with an error if any variable is missing or the channel is another value.
 GPU acceleration applies only to the local Aer backend, so `--gpu` has no
 effect with `--ibm`.
 
@@ -172,9 +174,10 @@ gradient. On the Aer path (`--gpu`, `--noise`, or more than 16 qubits) a gradien
 optimizer spends about one evaluation per parameter on each finite-difference
 gradient, so raise the limit or use `--convergence`.
 
-The limit is enforced at two levels: the optimizer config sets `maxiter` in
-the scipy options dict, and the `compute_energy()` callback raises
-`MaxFunctionEvalsReachedError` as a hard stop.
+The limit counts evaluations of the energy. The pipeline passes it to SciPy as
+the optimiser's own cap and also counts evaluations itself, stopping at the
+smaller of this limit and `--max-evaluations`. See
+[What the Flags Do](optimizers.md#what-the-flags-do).
 
 ### `--max-evaluations`
 
@@ -202,9 +205,11 @@ streamed record; see
 
 ### `--convergence` and `--threshold`
 
-Enable convergence-based stopping. When `--convergence` is set, the optimizer
-runs until the energy change between iterations falls below `--threshold`
-(default `1e-6` Hartree).
+Enable convergence-based stopping. When `--convergence` is set, the optimiser
+runs until its own stopping test is met at `--threshold` (default `1e-6`). What
+that test measures depends on the optimiser: for `L-BFGS-B` it is the relative
+change in the energy and the largest gradient component. See
+[What the Flags Do](optimizers.md#what-the-flags-do).
 
 | Threshold | Precision | Typical use |
 |-----------|-----------|-------------|
@@ -221,8 +226,9 @@ runs until the energy change between iterations falls below `--threshold`
 
 ### `--optimizer`
 
-Optimization algorithm. The pipeline has 10 optimizers with dedicated configs
-via `OptimizerConfigFactory`. See [Optimizers](optimizers.md) for the full comparison.
+Optimisation algorithm. The pipeline offers 10 optimisers: four have a config
+class of their own and six share a generic one. See [Optimizers](optimizers.md)
+for the list and the options each one gets.
 
 Seven of them use a gradient: `L-BFGS-B` (the default), `SLSQP`, `BFGS`, `CG`,
 `TNC`, `Newton-CG` and `trust-constr`. They need exact expectation values, which
@@ -239,25 +245,35 @@ also needs a local run without `--noise` or `--gpu`, with at most 16 qubits.
 | `hf` | Hartree-Fock pre-optimized starting point (`EfficientSU2`, `RealAmplitudes`); a narrower jitter for `ExcitationPreserving` |
 
 
-The flag applies to `EfficientSU2` and `RealAmplitudes`. Without Hartree-Fock
+The flag applies to `EfficientSU2` and `RealAmplitudes`. For these two, `hf`
+runs a classical search of up to 10 attempts of 1,000 iterations each, which
+stops once the fidelity with the Hartree-Fock state reaches 0.9999. Without Hartree-Fock
 data both log a warning and fall back to random, and the stored `init_strategy`
 then records `random`. For `ExcitationPreserving`, `hf` means a jitter of 0.01
 around the Hartree-Fock point and `random` a jitter of 0.5 inside the
 Hartree-Fock electron-number sector; both are recorded as requested.
 
-Measured on H\(_2\)/sto3g with COBYLA in convergence mode, seeds 1-3: `hf` ended
-0 to 8.5 mHa below Hartree-Fock and stayed on that plateau. `random` reached the
-correlated ground state (27 mHa below Hartree-Fock) in 2 of 3 seeds and a poor
-minimum in the third. See
+Measured on H\(_2\)/sto3g with `ExcitationPreserving` at the default 2 repetitions
+and COBYLA, seeds 1-3, up to 1,000 evaluations: `hf` stayed within 0.1 mHa of the
+Hartree-Fock energy. `random` reached the exact ground state, 20.6 mHa below
+Hartree-Fock, on all three seeds. See
 [Hartree-Fock Initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
+
+In the October 2026 benchmark the `hf` start rarely reached the exact energy at
+STO-3G and cost more wall time than it saved; see
+[Benchmarking](../scientific/benchmarking.md#hartree-fock-start-at-sto-3g). At 20
+qubits neither start reached it; see
+[Benchmarking at 20 Qubits](../scientific/benchmarking-20-qubits.md#time-and-the-cost-of-the-pre-optimisation).
 
 With `hf` at the default 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
 
 ### `--seed`
 
 Random seed for reproducible parameter initialization. Default: `None` (random).
-`ExcitationPreserving` falls back to a fixed seed when this flag is omitted, so
-its jitter is reproducible either way.
+Two steps fall back to a fixed seed of 0 when this flag is omitted, so they are
+reproducible either way: the jitter of `ExcitationPreserving` and the
+Hartree-Fock search that `--init-strategy hf` runs for `EfficientSU2` and
+`RealAmplitudes`.
 
 ## Backend Flags
 
@@ -276,8 +292,10 @@ add [`--exact`](#-exact), which overrides `--shots`.
 ### `--exact`
 
 A run without `--shots` is exact: expectation values are computed from the
-statevector, with no sampling and no shot noise, and the same seed gives the same
-energies. `--exact` only matters to override `--shots`. Finite differences over a
+statevector, with no sampling and no shot noise. On the analytic path (below) the
+same seed also gives the same energies; on the Aer path identical reruns ended up
+to about 3.5e-4 Ha apart in the benchmark (see
+[Reproducibility](../scientific/benchmarking.md#reproducibility)). `--exact` only matters to override `--shots`. Finite differences over a
 sampled energy only measure noise, so a gradient optimizer needs an exact run, and
 the default `L-BFGS-B` works out of the box. Combining sampled shots with a
 gradient optimizer exits with code 2 (usage plus one error line).
@@ -287,7 +305,7 @@ has at most 16 qubits and uses a gradient optimizer. The statevector is simulate
 directly and the energy and its exact gradient come out of one pass, which
 replaces the many extra evaluations that finite differences need. Energies agree
 with the Aer exact path to about 1e-13 Ha; see
-[Analytic Fast-Path Comparison](../scientific/benchmarking.md#analytic-fast-path-comparison)
+[Time to convergence](../scientific/benchmarking.md#time-to-convergence)
 for timings. Every other exact run, including any with a gradient-free optimizer,
 takes the Aer exact path, which estimates gradients by finite differences. An
 exact noisy run (a `--noise` run without `--shots`) also needs
@@ -404,6 +422,14 @@ Prometheus PushGateway URL for metrics export.
 
 Export format: `json`, `prometheus`, or `both` (default).
 
+With `--enable-performance-monitoring` these flags always supply a value:
+`--performance-interval` (30) and `--performance-export-format` (`both`) use their
+own defaults, so the `MONITORING_INTERVAL` and `MONITORING_EXPORT_FORMAT`
+environment variables are ignored on this path. Only `PUSHGATEWAY_URL` still
+applies, and only when `--performance-pushgateway` is not given. The environment
+variables and the defaults in the table below apply when monitoring is switched on
+with `MONITORING_ENABLED` instead.
+
 Monitoring defaults are also defined in
 [`settings.py`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/configs/settings.py):
 
@@ -513,6 +539,7 @@ export MONITORING_INTERVAL=10
 export MONITORING_EXPORT_FORMAT=json,prometheus
 
 # IBM Quantum
+export IBM_RUNTIME_CHANNEL=ibm_quantum
 export IBM_RUNTIME_TOKEN=your_token_here
 export IBM_RUNTIME_INSTANCE=crn:v1:bluemix:public:quantum-computing:...
 ```

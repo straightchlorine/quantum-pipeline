@@ -1,180 +1,117 @@
 ---
 title: "Optimizers: COBYLA, L-BFGS-B and More"
-description: "Compare the classical optimizers available for VQE parameter tuning, such as COBYLA and L-BFGS-B, their settings, iteration limits and convergence control."
+description: "The ten optimisers the pipeline offers for VQE, which need a gradient, how --max-iterations and --convergence set their SciPy options, and which were actually run."
 ---
 
 # Optimizers
 
-Guide to the classical optimizers available for VQE parameter optimization.
+In the [VQE loop](../scientific/vqe-algorithm.md#algorithm-overview) the
+optimiser is the part that picks the next set of ansatz angles from the energies
+seen so far. The pipeline hands this to SciPy's `minimize`. Choose the method
+with `--optimizer`; the default is `L-BFGS-B`.
 
-## How It Works
+```bash
+quantum-pipeline -f data/molecules.json --optimizer COBYLA --shots 1024
+```
 
-The VQE optimization loop:
+## The Ten Optimisers
 
-1. The optimizer proposes parameters $\theta$.
-2. The simulator prepares state $|\psi(\theta)\rangle$ using the ansatz circuit.
-3. The energy expectation $\langle \psi(\theta) | \hat{H} | \psi(\theta) \rangle$ is evaluated (exactly, or sampled with `--shots`).
-4. The optimizer updates $\theta$ based on the energy.
-5. Repeat until convergence or the iteration limit.
-
-By the variational principle, the computed energy is always an upper bound on
-the true ground state energy.
-
-The pipeline offers the 10 optimizers listed in
-[`settings.py`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/configs/settings.py).
-Each one is configured in
+The list is in
+[`settings.py`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/configs/settings.py),
+and the options each one gets are built in
 [`optimizer_config.py`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/optimizer_config.py).
+Four have a config class of their own; the other six share one generic class.
 
-Seven optimizers use a gradient (L-BFGS-B, SLSQP, BFGS, CG, TNC, Newton-CG, trust-constr) and need exact expectation values, which any run without `--shots` provides (see [`--exact`](configuration.md#-exact)). With `--shots N` they are refused with exit code 2, so use COBYLA, Nelder-Mead or Powell for sampled runs.
+| `--optimizer` | Needs a gradient | Cap under `--convergence` | Config |
+|---|---|---|---|
+| `L-BFGS-B` (default) | Yes | 15,000 iterations | Own class |
+| `COBYLA` | No | 1,000 evaluations | Own class |
+| `SLSQP` | Yes | 100 iterations | Own class |
+| `trust-constr` | Yes | 1,000 iterations | Own class |
+| `Nelder-Mead` | No | 5,000 iterations | Generic |
+| `Powell` | No | 10,000 iterations | Generic |
+| `BFGS` | Yes | 1,000 iterations | Generic |
+| `CG` | Yes | 2,000 iterations | Generic |
+| `TNC` | Yes | 500 evaluations | Generic |
+| `Newton-CG` | Yes, analytic path only | 1,000 iterations | Generic |
 
-```bash
-quantum-pipeline -f data/molecules.json --optimizer L-BFGS-B
-```
+The caps are constants in
+[`constants.py`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/configs/constants.py)
+and in the generic class. SciPy counts iterations for most methods but function
+evaluations for COBYLA and TNC
+([COBYLA](https://docs.scipy.org/doc/scipy/reference/optimize.minimize-cobyla.html),
+[TNC](https://docs.scipy.org/doc/scipy/reference/optimize.minimize-tnc.html)).
+SciPy describes COBYLA as based on linear approximations of the objective, and
+Powell as one-dimensional minimisations along a set of directions
+([Powell](https://docs.scipy.org/doc/scipy/reference/optimize.minimize-powell.html)).
+The pipeline passes no bounds or constraints to any method, so the
+"bounded" and "constrained" in some names make no difference here.
 
-## Configured Optimizers
+## What the Flags Do
 
-Each configured optimizer has a class that controls the `options` dict and
-`tol` parameter passed to `scipy.optimize.minimize`, plus parameter validation.
-The
-[`OptimizerConfigFactory.create_config()`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/optimizer_config.py)
-method picks the right class. It accepts `max_iterations` and
-`convergence_threshold`, which are mutually exclusive. At the CLI,
-`--convergence` takes precedence over `--max-iterations`.
+Both flags are explained in [Configuration](configuration.md#-max-iterations);
+this is what they become in SciPy's options.
 
-### Specialized Configs
+**`--max-iterations N`** (default 100). The pipeline stops after N evaluations of
+the energy, or after `--max-evaluations` if that is smaller, and returns the best
+energy seen. N is also the SciPy cap. So N counts evaluations, not optimiser
+steps. A gradient optimiser on the Aer path spends one evaluation per parameter
+plus one on every step, as
+[Analytic Gradient Path](../scientific/analytic-gradient.md#two-ways-to-get-a-gradient)
+shows. Every optimiser is given N, with these additions:
 
-#### L-BFGS-B - Limited-memory BFGS with Bounds
+| Optimiser | Options set from N |
+|---|---|
+| `L-BFGS-B` | `maxiter` and `maxfun`, plus `ftol` and `gtol` at 1e-15 |
+| `trust-constr` | `maxiter`, plus `xtol` and `gtol` at 1e-15 |
+| `TNC` | `maxfun` (it has no `maxiter`) |
+| `COBYLA` | `maxiter`; a warning if N is below the parameter count plus 2 |
+| the rest | `maxiter` |
 
-Recommended default. A quasi-Newton method that approximates the inverse
-Hessian using a limited number of past gradient evaluations. Memory-efficient
-for high-dimensional problems.
+The pipeline's reasoning for the 1e-15 values is that SciPy then stops later than
+with its own tolerances, so the cap decides. A run can still stop earlier.
+SciPy says `maxfun` of `L-BFGS-B` may be exceeded when the gradient is estimated
+numerically
+([L-BFGS-B](https://docs.scipy.org/doc/scipy/reference/optimize.minimize-lbfgsb.html)),
+so the pipeline also counts evaluations itself.
 
-- **Type**: Quasi-Newton (gradient-based)
-- **Default maxiter**: 15,000
-- **Config class**: [`LBFGSBConfig`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/optimizer_config.py)
+**`--convergence --threshold T`** (default 1e-6). The pipeline ignores
+`--max-iterations`, with a warning if it was changed. SciPy gets the cap from
+the table above, and `--max-evaluations` (default 30,000) bounds the run.
+`L-BFGS-B` gets `ftol` and `gtol` equal to T, and `SLSQP` gets `ftol`. Every
+optimiser except `L-BFGS-B` gets T as SciPy's `tol`; `trust-constr` and
+`Newton-CG` get nothing else. SciPy turns `tol` into the tolerances that method
+uses ([`minimize`](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.minimize.html)),
+so T does not mean the same thing everywhere. For `L-BFGS-B` it is the relative
+change in the energy and the largest gradient component; for `COBYLA` SciPy
+describes it as a lower bound on the size of the trust region.
 
-| Mode | Triggered by | Behavior |
-|------|-------------|----------|
-| Strict iteration control | `--max-iterations N` | `maxfun=N`, `maxiter=N`, `ftol=1e-15`, `gtol=1e-15` |
-| Convergence-based | `--convergence --threshold T` | `maxiter=15000`, `ftol=T`, `gtol=T` |
-| Defaults | Neither flag | `maxiter=15000`, scipy default tolerances |
+Without `--convergence` the command line always sends a limit, 100 by default.
+The caps in the table are therefore reached only under `--convergence`, or from
+Python code that passes neither value.
 
-The tight tolerances in strict mode prevent scipy from stopping early. The
-`compute_energy()` callback enforces the iteration limit via
-`MaxFunctionEvalsReachedError`.
+## What the Pipeline Refuses
 
-#### COBYLA - Constrained Optimization by Linear Approximations
+- **Gradient optimisers with `--shots`.** The pipeline's reasoning is that finite
+  differences of a sampled energy only measure noise, so the run exits with
+  code 2; see [`--shots`](configuration.md#-shots).
+- **`Newton-CG` off the analytic path.** SciPy raises an error without a
+  gradient function, so the run exits with code 2 unless it takes the path
+  described in
+  [Analytic Gradient Path](../scientific/analytic-gradient.md#when-the-pipeline-uses-it).
 
-Derivative-free, trust-region method with linear models. Handles noisy cost
-functions well.
+SciPy offers more methods than these ten, such as COBYQA. The command line
+accepts only the ten; those needing a Hessian are left out on purpose, in the
+pipeline's reasoning (see `constants.py`).
 
-- **Type**: Derivative-free
-- **Default maxiter**: 1,000
-- **Config class**: [`COBYLAConfig`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/optimizer_config.py)
+## What Was Measured
 
-Uses the global `tol` parameter for convergence (not options-level). Warns if
-`max_iterations < num_parameters + 2`, which is the minimum COBYLA needs for
-an initial simplex.
-
-#### SLSQP - Sequential Least Squares Programming
-
-Gradient-based constrained optimizer that solves a sequence of quadratic
-programming subproblems.
-
-- **Type**: Sequential quadratic programming
-- **Default maxiter**: 100
-- **Config class**: [`SLSQPConfig`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/optimizer_config.py)
-
-Sets `ftol` in options when convergence threshold is provided. Also passes the
-threshold as global `tol`.
-
-#### trust-constr - Trust-Region Constrained
-
-Gradient-based trust-region method. It needs no Hessian and keeps its own
-quasi-Newton approximation.
-
-- **Type**: Trust-region
-- **Default maxiter**: 1,000
-- **Config class**: `TrustConstrConfig`
-
-With `max_iterations` set, `xtol` and `gtol` are 1e-15. Scipy then stops later
-than with its defaults, but it may still stop before `maxiter`. Otherwise the convergence threshold is passed as global `tol`.
-
-### Generic Configs
-
-The remaining 6 configured optimizers use
-[`GenericConfig`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/optimizer_config.py),
-which passes `maxiter` (or `maxfun` for TNC) into the options dict and returns
-`convergence_threshold` as the global `tol`.
-
-| Optimizer | Type | Default maxiter | Notes |
-|-----------|------|-----------------|-------|
-| `Nelder-Mead` | Derivative-free simplex | 5,000 | Slow, needs high budget |
-| `Powell` | Derivative-free direction-set | 10,000 | Each iter is roughly n line searches |
-| `BFGS` | Quasi-Newton | 1,000 | Fast convergence, full Hessian approximation |
-| `CG` | Conjugate gradient | 2,000 | Moderate convergence, low memory |
-| `TNC` | Truncated Newton (bounded) | 500 | Uses `maxfun` instead of `maxiter` |
-| `Newton-CG` | Newton conjugate gradient | 1,000 | Needs the [analytic path](configuration.md#-exact): an exact run (no `--shots`) that is local and noiseless, without `--gpu`, with at most 16 qubits. Any other run exits with code 2. |
-
-GenericConfig behavior:
-
-- `max_iterations` set: uses it as `maxiter` (or `maxfun` for TNC)
-- `convergence_threshold` set: uses optimizer's default `maxiter`, passes threshold as `tol`
-- Neither set: uses optimizer's default `maxiter`
-
-## Other Optimizers
-
-Only the ten optimizers above are offered by the CLI. Other scipy methods
-can be added with `OptimizerConfigFactory.register_optimizer()` and a custom
-`OptimizerConfig` subclass or a lambda wrapping `GenericConfig`, plus an entry
-in `settings.SUPPORTED_OPTIMIZERS`.
-
-## Summary
-
-| Optimizer | Type | Default maxiter |
-|-----------|------|-----------------|
-| `L-BFGS-B` | Quasi-Newton (gradient) | 15,000 |
-| `COBYLA` | Derivative-free (trust-region) | 1,000 |
-| `SLSQP` | Sequential quadratic programming | 100 |
-| `BFGS` | Quasi-Newton (gradient) | 1,000 |
-| `CG` | Conjugate gradient | 2,000 |
-| `TNC` | Truncated Newton (bounded) | 500 |
-| `Powell` | Derivative-free (direction-set) | 10,000 |
-| `Nelder-Mead` | Derivative-free (simplex) | 5,000 |
-| `Newton-CG` | Newton conjugate gradient (needs gradient) | 1,000 |
-| `trust-constr` | Trust-region (gradient) | 1,000 |
-
-In practice, the thesis used L-BFGS-B and COBYLA exclusively. The v2.0.0 verification tested COBYLA, L-BFGS-B, SLSQP, Nelder-Mead, Powell, and BFGS on H2 and
-HeH+ (see [Benchmarking Results](../scientific/benchmarking.md#v200-verification-results)).
-The main finding was that initialization strategy matters far more than
-optimizer choice - with HF init, all tested gradient-based optimizers reached
-similar energies.
-
-## Iteration Control
-
-When you pass `--max-iterations N`, the limit is enforced in two ways:
-
-1. **Optimizer-level**: the config sets `maxiter` (and `maxfun` for L-BFGS-B)
-   in the options dict.
-2. **Callback-level**: `compute_energy()` in `VQESolver` tracks iteration count
-   and raises `MaxFunctionEvalsReachedError` when exceeded.
-
-If `--convergence` is set, `--max-iterations` is ignored (with a warning if it
-was set to a non-default value); the threshold decides when the run stops, and
-[`--max-evaluations`](configuration.md#-max-evaluations) (default 30000) is the
-pipeline's own bound on evaluations. (`OptimizerConfig` itself
-raises a `ValueError` if constructed directly with both values.)
-
-## Performance Notes
-
-On the analytic path (a local, exact, noiseless run with at most 16 qubits) a gradient optimizer gets the energy and its gradient from one statevector pass, so each iteration costs about one evaluation. On the Aer path (`--gpu`, `--noise`, or more than 16 qubits) it estimates the gradient by finite differences and needs about one extra evaluation per parameter, but faster convergence typically compensates. See [`--exact`](configuration.md#-exact).
-
-Convergence mode (`--convergence`) pairs well with gradient-based optimizers
-that converge monotonically:
-
-```bash
-quantum-pipeline -f data/molecules.json \
-    --optimizer L-BFGS-B \
-    --convergence \
-    --threshold 1e-6
-```
+The October 2026 benchmark used `L-BFGS-B` only; see
+[Benchmarking](../scientific/benchmarking.md#how-it-was-measured). The v2.0.0
+verification in the
+[changelog](../changelog.md#200) ran `COBYLA`, `L-BFGS-B`, `SLSQP`,
+`Nelder-Mead`, `Powell` and `BFGS` on H\(_2\) and HeH\(^+\). It shows that they
+ran to completion, not which is better, because the rows differ in budget,
+ansatz and start. No results are documented for `CG`, `TNC`, `Newton-CG` or
+`trust-constr`; their unit tests check the options they get and that SciPy
+accepts them.

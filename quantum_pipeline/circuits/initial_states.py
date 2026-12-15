@@ -3,8 +3,9 @@ initial_states.py
 
 Hartree-Fock initial state preparation for VQE ansatz.
 
-Provides a HartreeFock circuit (from qiskit-nature) to be used as the
-initial_state parameter of EfficientSU2. This correctly encodes the HF
+Provides a HartreeFock circuit (from qiskit-nature). ExcitationPreserving takes it
+as its initial_state; for EfficientSU2 and RealAmplitudes it is the target state of
+the Hartree-Fock parameter search. This correctly encodes the HF
 ground state under the given qubit mapping with blocked spin-orbital ordering.
 """
 
@@ -32,7 +33,7 @@ class HFData:
 
 
 def build_hf_initial_state(hf_data: HFData, mapper: Mapper) -> QuantumCircuit:
-    """Build a HartreeFock initial state circuit for EfficientSU2.
+    """Build a HartreeFock initial state circuit.
 
     Uses qiskit-nature's HartreeFock circuit which correctly handles
     blocked spin-orbital ordering (alpha block, then beta block).

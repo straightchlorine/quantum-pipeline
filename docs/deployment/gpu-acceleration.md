@@ -159,23 +159,21 @@ table, GPU backend details, and memory scaling characteristics, see
 
 ## Performance Benchmarks
 
-The thesis experiments measured GPU acceleration across six molecules with two
-NVIDIA GPUs (GTX 1060, GTX 1050 Ti) against an Intel i5-8500 CPU baseline.
-The key results: 1.74-1.81x speedup on STO-3G, 3.53-4.08x on cc-pVDZ. Speedup
-scales with qubit count and basis set size, with the crossover from
-overhead-dominated to acceleration-dominated between 12 and 14 qubits
-(LiH to BeH2 in the thesis runs).
+The October 2026 benchmark measured GPU acceleration across six molecules with
+two NVIDIA GPUs (GTX 1060, GTX 1050 Ti) against an Intel i5-8500 CPU baseline.
+Per evaluation the GPU is no faster than the CPU at 4 qubits, and the speedup
+grows with qubit count. See
+[Is the GPU Faster?](../scientific/benchmarking.md#speed-per-evaluation).
 
 These figures compare GPU and CPU on the Aer path. An exact run (no `--shots`)
 with a gradient optimizer that is local, noiseless, without `--gpu` and has at
 most 16 qubits takes the analytic path instead: energies and gradients are
-computed directly on the statevector. At these sizes that CPU run is faster than
-a `--gpu` run, and adding `--gpu` turns the analytic path off. See
-[Analytic Fast-Path Comparison](../scientific/benchmarking.md#analytic-fast-path-comparison).
+computed directly on the statevector. At these sizes that CPU run converges
+faster than a `--gpu` run, and adding `--gpu` turns the analytic path off. See
+[Time to convergence](../scientific/benchmarking.md#time-to-convergence).
 
-For the full benchmark data, per-molecule breakdown, convergence analysis, and
-basis set comparisons, see
-[Benchmarking Results](../scientific/benchmarking.md#cpu-vs-gpu-performance).
+For the full benchmark data and the per-molecule breakdown, see
+[Benchmarking Results](../scientific/benchmarking.md#speed-per-evaluation).
 
 ## Troubleshooting
 

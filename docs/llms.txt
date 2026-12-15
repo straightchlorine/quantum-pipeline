@@ -35,7 +35,7 @@ Quantum Pipeline simulates molecules with the Variational Quantum Eigensolver us
 - [Scientific Overview](https://docs.qp.piotrkrzysztof.dev/scientific/): Quantum chemistry background and the electronic structure problem
 - [VQE Algorithm](https://docs.qp.piotrkrzysztof.dev/scientific/vqe-algorithm/): The Variational Quantum Eigensolver for ground-state energies
 - [Basis Sets](https://docs.qp.piotrkrzysztof.dev/scientific/basis-sets/): How basis sets determine the qubit count under the Jordan-Wigner transform
-- [Benchmarking](https://docs.qp.piotrkrzysztof.dev/scientific/benchmarking/): GPU speedup, convergence and energy results from the thesis experiments and the v2.0.0 verification runs
+- [Benchmarking](https://docs.qp.piotrkrzysztof.dev/scientific/benchmarking/): GPU speedup, analytic-gradient timings and where VQE runs stop, from the October 2026 benchmark rerun
 - [Changelog](https://docs.qp.piotrkrzysztof.dev/changelog/): Release notes starting from version 1.4.0
 - [Troubleshooting](https://docs.qp.piotrkrzysztof.dev/reference/troubleshooting/): Solutions to common install, configuration, and runtime problems
 - [FAQ](https://docs.qp.piotrkrzysztof.dev/reference/faq/): Answers to common questions by topic

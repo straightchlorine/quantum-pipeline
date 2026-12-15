@@ -111,7 +111,7 @@ docs-build:
 # Serve documentation with live reload
 docs-serve:
     @echo "[ INFO ] Serving docs on http://localhost:8000"
-    pdm run mkdocs serve
+    pdm run mkdocs serve --livereload
 
 # --- docker ---
 

@@ -1,27 +1,20 @@
 ---
-title: "Scientific Background: VQE Theory"
-description: "Background on the electronic structure problem and the variational quantum eigensolver, with links to the VQE algorithm, basis set and benchmarking pages."
+title: "Scientific Background"
+description: "Overview of the scientific pages: the VQE algorithm, the analytic gradient path, basis sets, the October 2026 benchmark results and the 20-qubit runs."
 ---
 
 # Scientific Background
 
-Quantum chemistry simulation is a promising near-term application of quantum
-computing. The core challenge is the electronic structure problem: finding a
-molecule's ground-state energy by computing the lowest eigenvalue of its
-Hamiltonian. Classical exact methods scale factorially with system size, so
-approximate methods trade accuracy for tractability.
+This section explains how the pipeline estimates the ground-state energy of a
+molecule, and what the benchmark measured when it did.
 
-The Variational Quantum Eigensolver (VQE) is a hybrid quantum-classical
-algorithm. It uses parameterized quantum circuits to prepare trial states and
-classical optimizers to refine them. Its shallow circuits make it a candidate
-for the NISQ era, where devices have limited qubits and significant noise.
+VQE (the Variational Quantum Eigensolver) is a hybrid loop. A quantum circuit
+prepares a trial state, and a classical optimiser adjusts the circuit until the
+energy stops falling. The [VQE Algorithm](vqe-algorithm.md) page walks through it.
 
-This section covers the algorithm, the supported basis sets, and benchmarking
-results, drawing on the thesis experiments and the v2.0.0 verification runs.
-Limitations are noted in
-[Benchmarking: Limitations](benchmarking.md#limitations-and-future-work).
-
-## Section Guide
+The results are from one workstation and a small set of molecules. What they do
+and do not show is in
+[Limits of the Current Results](benchmarking.md#limits-of-the-current-results).
 
 <div class="grid cards" markdown>
 
@@ -29,17 +22,23 @@ Limitations are noted in
 
     ---
 
-    Variational principle, ansatz types, parameter initialization, and
-    convergence behavior.
+    The loop, the three ansatze, the starting parameters and how runs fail.
 
     [:octicons-arrow-right-24: VQE Algorithm](vqe-algorithm.md)
+
+-   :material-trending-down:{ .lg .middle } **Analytic Gradient Path**
+
+    ---
+
+    How the pipeline gets the energy and its exact gradient in one pass.
+
+    [:octicons-arrow-right-24: Analytic Gradient Path](analytic-gradient.md)
 
 -   :material-molecule:{ .lg .middle } **Basis Sets**
 
     ---
 
-    STO-3G, 6-31G, and cc-pVDZ: accuracy, cost, and qubit requirements, with
-    selection guidance.
+    The three basis sets, what their names mean and the qubits each needs.
 
     [:octicons-arrow-right-24: Basis Sets](basis-sets.md)
 
@@ -47,33 +46,16 @@ Limitations are noted in
 
     ---
 
-    GPU acceleration, energy results, initialization comparisons, and accuracy
-    against PySCF references.
+    Speed, where runs stop and what the Hartree-Fock start changes.
 
     [:octicons-arrow-right-24: Benchmarking Results](benchmarking.md)
 
+-   :material-chip:{ .lg .middle } **At 20 Qubits**
+
+    ---
+
+    H\(_2\) in cc-pVDZ: throughput, convergence and the cost of the pre-optimisation.
+
+    [:octicons-arrow-right-24: At 20 Qubits](benchmarking-20-qubits.md)
+
 </div>
-
-## Notation Conventions
-
-| Symbol | Meaning |
-|--------|---------|
-| \(\lvert \psi \rangle\) | Quantum state (Dirac notation) |
-| \(\hat{H}\) | Hamiltonian operator |
-| \(\theta\) | Variational parameters |
-| \(E_0\) | Ground-state energy |
-| Ha | Hartree (atomic unit of energy) |
-| \(n\) | Number of qubits |
-| \(K\) | Number of basis functions (spatial orbitals) |
-| \(N = 2K\) | Number of spin orbitals; equals \(n\) under Jordan-Wigner |
-| \(N_e\) | Number of electrons |
-| \(\mathbf{R}_A, Z_A\) | Position and charge of nucleus \(A\) |
-| \(\hat{a}_p^\dagger, \hat{a}_p\) | Fermionic creation and annihilation operators for spin orbital \(p\) |
-| \(h_{pq}, h_{pqrs}\) | One- and two-electron integrals |
-| \(E_{NN}\) | Nuclear repulsion energy (additive constant) |
-| \(E_{\text{HF}}\) | Hartree-Fock energy |
-| \(E_{\text{corr}}\) | Correlation energy, \(E_{\text{exact}} - E_{\text{HF}}\) |
-| \(U(\theta)\) | Parameterized ansatz circuit |
-| \(m\) | Number of variational parameters |
-| \(\hat{P}_j, c_j\) | Pauli string and its Hamiltonian coefficient |
-| \(M\) | Number of measurement shots |

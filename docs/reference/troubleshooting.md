@@ -39,11 +39,8 @@ This page provides solutions to common issues encountered when installing, confi
 # Increase the maximum number of iterations
 quantum-pipeline -f data/molecules.json --max-iterations 500
 
-# Try Hartree-Fock initialization; with EfficientSU2 it needs 3 or more repetitions
+# Try Hartree-Fock initialisation; with EfficientSU2 it stalls less often at 3 repetitions
 quantum-pipeline -f data/molecules.json --init-strategy hf --ansatz-reps 3
-
-# Try a different optimizer
-quantum-pipeline -f data/molecules.json --optimizer COBYLA
 
 # Loosen convergence tolerance for faster (less precise) convergence
 quantum-pipeline -f data/molecules.json --convergence --threshold 1e-4
