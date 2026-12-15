@@ -64,8 +64,8 @@ The pipeline picks the path itself. A run takes it when all six of these hold:
 
 !!! note "Exact run"
     A local run is exact when it has no shot count. Expectation values then come
-    straight from the statevector with no sampling noise, so the same seed gives
-    the same energies.
+    straight from the statevector with no sampling noise; on this path the same
+    seed gives the same energies.
 
 Every other run takes the Aer path, or IBM Quantum with `--ibm`. Two
 combinations are refused before any computation: a gradient optimiser with a
