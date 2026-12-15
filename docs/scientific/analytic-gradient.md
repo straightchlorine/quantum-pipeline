@@ -83,8 +83,8 @@ turns the path off for an eligible run, so a benchmark can time the Aer run.
 Above 16 qubits a gradient optimiser takes the Aer path with finite differences.
 The statevector itself is small. The pipeline's reasoning is that the gradient
 routine builds a sparse matrix of the Hamiltonian on every call, which is what
-runs out of memory. At 20 qubits a run was killed for that reason; the measured
-figure is in [Benchmarking](benchmarking.md#evaluations-and-steps).
+runs out of memory. During development a 20-qubit run was killed for that
+reason; the rerun did not repeat it.
 
 ## What It Meant in the Benchmark
 
