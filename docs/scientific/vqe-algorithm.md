@@ -162,9 +162,9 @@ pipeline does the rest automatically:
   reasoning is that with neighbours only, the circuit could not do better than
   the Hartree-Fock state.
 
-It has not been benchmarked across the molecule set. Results predating this
-configuration say nothing about the ansatz; see
-[v2.0.0 Verification](vqe-observations.md#v200-verification).
+It has not been benchmarked across the molecule set. The pipeline has built the
+circuit this way since version 2.1.0, so earlier results, such as the v2.0.0
+verification in the [changelog](../changelog.md#200), say nothing about the ansatz.
 
 ### UCCSD (Not Implemented)
 
@@ -191,13 +191,14 @@ The pipeline adds the nudge because zero angles give exactly the Hartree-Fock
 state, and its reasoning is that an optimiser started exactly there has no
 slope to follow. Both nudges keep the circuit in the right electron-number
 sector. Their sizes are in
-[Configuration](../usage/configuration.md#-init-strategy), and the measured start
-offsets in
-[Experimental Observations](vqe-observations.md#excitationpreserving-start-offsets).
+[Configuration](../usage/configuration.md#-init-strategy). For H\(_2\) at STO-3G
+the random start of `ExcitationPreserving` at the default 2 repetitions sits
+0.647 Ha above the Hartree-Fock energy without `--seed`, and between 0.09 and
+0.85 Ha for seeds 1 to 3.
 
 A random start is simple but rarely exact. In the October 2026 rerun most of
 those runs stopped on the Hartree-Fock plateau; the outcomes are in
-[Experimental Observations](vqe-observations.md#random-start).
+[Benchmarking](benchmarking.md#converged-energies).
 
 ### Hartree-Fock Initialisation { #hartree-fock-initialization }
 
@@ -231,17 +232,27 @@ where the ansatz itself produces it.
   is too high.
 - **Spotting it** - a stalled run ends at the molecule's Hartree-Fock energy, in
   the [reference table](benchmarking.md#molecules-and-reference-energies). A run
-  that escapes ends near FCI. The measured stall rates are in
-  [Experimental Observations](vqe-observations.md#hartree-fock-start).
+  that escapes ends near FCI. The measured stall rates are in the table below.
 - **Remedies** - raise the repetitions with `--ansatz-reps 3`, switch to
   `--ansatz ExcitationPreserving`, or change `--seed`. More repetitions make a
   stall rarer but do not rule it out.
+
+The rates below are for H\(_2\) at STO-3G with `--init-strategy hf` and
+`EfficientSU2`, on the analytic path with L-BFGS-B, up to 200 evaluations and
+seeds 0-9, measured in December 2026. The seeds that did not stall reached FCI.
+An earlier measurement in October 2026 gave 5 and 1.
+
+| Repetitions | Seeds that stalled at the Hartree-Fock energy |
+|-------------|-----------------------------------------------|
+| 2 (default) | 7 of 10 |
+| 3 | 2 of 10 |
 
 **Limits.** The search covers `EfficientSU2` and `RealAmplitudes`. It falls back
 to random initialisation, with a warning, only when no Hartree-Fock data is
 available. It also costs time, and the fidelity it reaches degrades with system
 size. The measured values are in
-[Experimental Observations](vqe-observations.md#hartree-fock-start).
+[Benchmarking](benchmarking.md#hartree-fock-start-at-sto-3g) and, at 20 qubits,
+[Benchmarking at 20 Qubits](benchmarking-20-qubits.md#time-and-the-cost-of-the-pre-optimisation).
 
 ## Failure Modes
 
@@ -254,7 +265,7 @@ VQE can miss the ground state for three reasons that matter in this pipeline.
 - **Wrong particle-number sector** - `EfficientSU2` and `RealAmplitudes` have
   nothing that keeps the electron count fixed. In the October 2026 rerun the
   HeH\(^+\) runs ended below the exact energy, which is a fault, not a success;
-  see [Experimental Observations](vqe-observations.md#why-the-results-fell-short).
+  see [Converged Energies](benchmarking.md#converged-energies).
 - **Barren plateaus** - according to McClean et al. (2018), for a wide class of
   random circuits the gradient becomes exponentially small as the number of
   qubits grows, so the optimiser gets no direction. The October 2026 rerun found
@@ -262,8 +273,7 @@ VQE can miss the ground state for three reasons that matter in this pipeline.
   [Benchmarking](benchmarking.md#why-runs-stop-on-the-plateau). Stopping on the
   Hartree-Fock energy is a different failure, covered there too.
 
-Measured outcomes, the thesis-era results and the v2.0.0 verification are in
-[Experimental Observations](vqe-observations.md).
+Measured outcomes are in [Benchmarking Results](benchmarking.md).
 
 ## Next Steps
 
