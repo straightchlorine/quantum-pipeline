@@ -14,8 +14,8 @@ DEFAULTS: dict[str, Any] = {
     #
     # When max_iterations is also set the smaller of the two applies.
     # --
-    # Introduced in order to (just in case) cound the --convergence runs. scipy's
-    # maxiter (15000) counts optimiser *steps* and the Aear lanes spend n_params + 1 evals
+    # Introduced in order to (just in case) count the --convergence runs. scipy's
+    # maxiter (15000) counts optimiser *steps* and the Aer lanes spend n_params + 1 evals
     # per step on finite differences.
     #
     # For example NH3 has 96 parameters, so unbounded --convergence can reach ~1.5M

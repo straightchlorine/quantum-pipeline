@@ -150,10 +150,10 @@ class VQESolver(Solver):
         single excitations (Brillouin's theorem): the gradient there is zero and an
         optimizer started there has nothing to follow. That is why even the `hf` arm
         carries a small jitter.
-        Measured on H2/sto3g: the `hf` arm starts within a few mHa of HF, but COBYLA then
-        stays within ~8 mHa of it; the `random` arm starts about 0.5 Ha above HF and
-        reaches the correlation energy in most seeds. `init_strategy` records the arm
-        that ran.
+        Measured on H2/sto3g at 2 reps with COBYLA, seeds 1-3: the `hf` arm stays within
+        0.1 mHa of HF; the `random` arm starts about 0.5 Ha above HF and reaches the
+        correlation energy (20.6 mHa below HF) on every seed. `init_strategy` records the
+        arm that ran.
 
         `entanglement='full'` is also needed. With gates only between neighbouring qubits,
         every XX+YY gate is a rotation between two adjacent spin orbitals.
@@ -400,8 +400,8 @@ class VQESolver(Solver):
         no_analytic forces the Aer path even when the run is otherwise eligible; it exists so
         a benchmark can measure the Aer exact CPU lane that the analytic path would replace.
 
-        gpu is excluded even though the analytic path is faster. The analytic path is plain
-        NumPy on the host, while vqe_runner reports backend_type='GPU' from the flag alone.
+        gpu is excluded even though the analytic path is faster. The analytic path runs on
+        the host CPU, while vqe_runner reports backend_type='GPU' from the flag alone.
 
         Problems above FAST_PATH_MAX_QUBITS are excluded: the per-call sparse Hamiltonian
         in ReverseEstimatorGradient runs out of memory around 20 qubits.
