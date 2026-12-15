@@ -184,12 +184,10 @@ nav:
       - VQE Algorithm: scientific/vqe-algorithm.md
       - Analytic Gradient Path: scientific/analytic-gradient.md
       - Basis Sets: scientific/basis-sets.md
-      - Experimental Observations: scientific/vqe-observations.md
-
-  - Benchmarks:
-      - Results: scientific/benchmarking.md
-      - At 20 Qubits: scientific/benchmarking-20-qubits.md
-      - Archived Thesis Benchmarks: scientific/benchmarking-archive.md
+      - Benchmarks:
+          - Results: scientific/benchmarking.md
+          - At 20 Qubits: scientific/benchmarking-20-qubits.md
+          - Archived Thesis Benchmarks: scientific/benchmarking-archive.md
 
   - Changelog: changelog.md
 
