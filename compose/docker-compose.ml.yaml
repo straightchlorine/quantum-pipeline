@@ -295,7 +295,6 @@ services:
       context: ../docker
       dockerfile: Dockerfile.spark
     image: quantum-pipeline-spark:4.0.2-python3.12
-    container_name: ml-spark-worker
     command: /opt/spark/sbin/start-worker.sh spark://spark-master:7077
     deploy:
       resources:
