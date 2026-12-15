@@ -41,7 +41,9 @@ Dense statevector simulation that maintains the full $2^n$-dimensional complex s
 - **Memory**: $2^n \times 16$ bytes (complex128)
 - **When to use**: Default choice for ideal circuit simulation, especially with GPU acceleration
 
-When combined with `--gpu`, statevector offloads operations to the GPU using CUDA. This provides meaningful speedups from between 12 and 14 qubits (LiH to BeH2 in the thesis runs) upward, where the state vector is large enough to benefit from GPU parallelism.
+When combined with `--gpu`, statevector offloads operations to the GPU using CUDA. In the October 2026 benchmark this was no faster than the CPU at 4 qubits and gained more as the qubit count grew; see [Is the GPU Faster?](../scientific/benchmarking.md#speed-per-evaluation).
+
+An exact local run of at most 16 qubits with a gradient optimiser skips Aer and takes the [analytic gradient path](../scientific/analytic-gradient.md).
 
 ### `density_matrix`
 
@@ -111,6 +113,7 @@ graph TD
 
 - [AerSimulator API reference](https://qiskit.github.io/qiskit-aer/stubs/qiskit_aer.AerSimulator.html) for all backend options and method-specific parameters
 - [Optimizers](optimizers.md) for optimizer choices
+- [Analytic gradient path](../scientific/analytic-gradient.md) for the one-pass energy and gradient route
 - [Configuration Reference](configuration.md) for full parameter documentation
 - [Examples](examples.md) for practical usage examples
 - [GPU Acceleration](../deployment/gpu-acceleration.md) for GPU setup

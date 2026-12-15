@@ -80,8 +80,9 @@ Convergence mode runs until the energy change falls below the threshold or until
 With `--gpu` the run uses the Aer exact path, not the analytic path.
 
 The `--init-strategy hf` flag pre-optimizes the parameters against Hartree-Fock data, so the optimizer
-starts from the Hartree-Fock state instead of a random point. Random starts ended in poor local minima
-in the thesis runs; the one measured comparison is under [`--init-strategy`](configuration.md#-init-strategy).
+starts from the Hartree-Fock state instead of a random point. In the October 2026 benchmark neither start
+reliably reached the exact energy; see
+[Benchmarking](../scientific/benchmarking.md#hartree-fock-start-at-sto-3g).
 
 This example leaves `--ansatz` at its default, `EfficientSU2`, and uses 5 repetitions:
 with `hf`, `EfficientSU2` is more reliable at 3 repetitions, because at 2 a gradient
@@ -90,7 +91,7 @@ see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-in
 for what the flag does with the other two.
 
 !!! note "GPU performance"
-    In thesis benchmarks (GTX 1060/1050 Ti, H\(_2\) molecule), GPU acceleration provided 1.7-4x speedup depending on basis set and circuit size. The `cc-pvdz` basis set generates many more qubits than `sto3g`, so ensure you have enough GPU memory (6+ GB recommended). For circuits exceeding GPU memory, consider `--simulation-method tensor_network`.
+    In the October 2026 benchmark the GPU gave no gain at 4 qubits and gained more as the qubit count grew; see [Is the GPU Faster?](../scientific/benchmarking.md#speed-per-evaluation). The `cc-pvdz` basis set generates many more qubits than `sto3g`, so check your GPU memory; the card memory used at 20 qubits is in [Throughput](../scientific/benchmarking-20-qubits.md#throughput). For circuits exceeding GPU memory, consider `--simulation-method tensor_network`.
 
 ## Full Data Pipeline with Kafka
 
@@ -258,7 +259,7 @@ quantum-pipeline \
     --report
 ```
 
-With the same `--seed` and configuration, runs give the same results. Use `--report` to generate convergence plots for visual
+With the same `--seed` and configuration, exact runs on the analytic path give the same energies; on the Aer path identical reruns can end slightly apart (see [Reproducibility](../scientific/benchmarking.md#reproducibility)). Use `--report` to generate convergence plots for visual
 comparison.
 
 The commands above vary the ansatz and the strategy together rather than
