@@ -169,8 +169,9 @@ needs 27,111 s and the analytic lane 270 s, 100x.
 
 ### Steps to the Stop
 
-An Aer lane spends (parameters + 1) evaluations per step, the analytic lane one
-(see [Analytic Gradient Path](analytic-gradient.md#two-ways-to-get-a-gradient)).
+An Aer lane spends (parameters + 1) evaluations per step. The analytic lane counts
+differently; see
+[Two Ways to Get a Gradient](analytic-gradient.md#two-ways-to-get-a-gradient).
 All 48 Aer cells stopped at the end of a whole step, so their step counts compare
 directly. The step costs come from the quiet run.
 

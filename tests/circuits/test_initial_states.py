@@ -65,8 +65,6 @@ class TestBuildHFInitialState:
         self, mapper, num_particles, num_spatial_orbitals, expected_qubits
     ):
         """Qubit count should be 2 * num_spatial_orbitals (JW mapping)."""
-        hf_data = HFData(
-            num_particles=num_particles, num_spatial_orbitals=num_spatial_orbitals
-        )
+        hf_data = HFData(num_particles=num_particles, num_spatial_orbitals=num_spatial_orbitals)
         circuit = build_hf_initial_state(hf_data, mapper)
         assert circuit.num_qubits == expected_qubits

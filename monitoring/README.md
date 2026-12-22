@@ -10,14 +10,19 @@ via environment variables or constructor parameters.
 container uptime. Collected at a configurable interval (default 30s).
 
 **VQE metrics** (per molecule): Total time, hamiltonian/mapping/VQE time
-breakdown, minimum energy, iteration count, parameter count.
+breakdown, minimum energy, evaluation count (`qp_vqe_iterations_count`), step
+count (`qp_vqe_steps_count`), `nfev`, `nit`, budget hit, parameter count. Every
+VQE metric carries a `stop_reason` label with one of five values (`CONVERGED`,
+`MAX_STEPS_REACHED`, `MAX_EVALUATIONS_REACHED`, `CALLBACK_STOP`, `OPTIMIZER_STOPPED`).
+Definitions are in
+[performance-metrics.md](../docs/monitoring/performance-metrics.md).
 
 **Accuracy metrics** (per molecule): Comparison against reference
 energies from the built-in database (H2, HeH+, LiH, BeH2, H2O, NH3).
 Reports absolute error in Hartree and milli-Hartree, an accuracy score
 (0-100), and whether the result is within chemical accuracy (1 mHa).
 
-**Derived metrics**: Iterations per second, time per iteration, overhead
+**Derived metrics**: Evaluations per second, time per evaluation, overhead
 ratio, VQE efficiency (VQE time / total time), setup ratio.
 
 **Batch progress metrics**: Total, done, failed, pending, in-progress
@@ -94,7 +99,7 @@ with PerformanceMonitor(enabled=True) as monitor:
 All metrics are prefixed with `qp_`. System metrics use `qp_sys_*`, VQE
 metrics use `qp_vqe_*`, batch metrics use `qp_batch_*`. Labels include
 `container_type`, `molecule_symbols`, `basis_set`, `optimizer`,
-`backend_type`, `tier`, and `lane`.
+`backend_type`, `stop_reason` (VQE metrics only), `tier`, and `lane`.
 
 See `quantum_pipeline/monitoring/performance_monitor.py` for the full
 list and their types.

@@ -35,7 +35,11 @@ VQE execution metrics are exported after each simulation completes. These includ
 | Qubit Mapping Time | `qp_vqe_mapping_time` | Gauge | Time for fermionic-to-qubit operator mapping |
 | VQE Optimization Time | `qp_vqe_vqe_time` | Gauge | Time spent in VQE optimization loop |
 | Minimum Energy | `qp_vqe_minimum_energy` | Gauge | Best energy found during optimization (Hartree) |
-| Iterations Count | `qp_vqe_iterations_count` | Gauge | Total optimizer iterations to convergence |
+| Evaluations Count | `qp_vqe_iterations_count` | Gauge | Energy evaluations recorded for the run |
+| Steps Count | `qp_vqe_steps_count` | Gauge | Optimiser steps recorded (the starting point is not a step) |
+| Function Evaluations | `qp_vqe_nfev` | Gauge | Energy evaluations the run made, the same number as `qp_vqe_iterations_count`; see [What a Run Records](../usage/configuration.md#what-a-run-records) |
+| Optimiser Steps | `qp_vqe_nit` | Gauge | Steps the run recorded, the same number as `qp_vqe_steps_count`, for every optimiser |
+| Budget Hit | `qp_vqe_budget_hit` | Gauge | `1` when a step or evaluation limit ended the run before it converged, otherwise `0` |
 | Optimal Parameters | `qp_vqe_optimal_parameters_count` | Gauge | Number of optimized variational parameters |
 
 ### HF Reference Metrics (`qp_vqe_*`)
@@ -65,12 +69,12 @@ A score of 100 means the VQE energy matches HF exactly. From the formula,
 
 ### Derived Efficiency Metrics (`qp_vqe_*`)
 
-These are calculated from the timing and iteration data and pushed alongside VQE metrics.
+These are calculated from the timing and evaluation data and pushed alongside VQE metrics.
 
 | Metric | Prometheus Name | Type | Description |
 |--------|----------------|------|-------------|
-| Iterations per Second | `qp_vqe_iterations_per_second` | Gauge | `iterations_count / vqe_time` |
-| Time per Iteration | `qp_vqe_time_per_iteration` | Gauge | `vqe_time / iterations_count` |
+| Evaluations per Second | `qp_vqe_iterations_per_second` | Gauge | `iterations_count / vqe_time` |
+| Time per Evaluation | `qp_vqe_time_per_iteration` | Gauge | `vqe_time / iterations_count` |
 | Overhead Ratio | `qp_vqe_overhead_ratio` | Gauge | `(total_time - vqe_time) / vqe_time` |
 | VQE Efficiency | `qp_vqe_efficiency` | Gauge | `vqe_time / total_time` |
 | Setup Ratio | `qp_vqe_setup_ratio` | Gauge | `(hamiltonian_time + mapping_time) / total_time` |
@@ -98,10 +102,23 @@ Every metric includes the following labels where applicable:
 | `molecule_symbols` | Chemical formula of the molecule | `H2`, `LiH`, `BeH2`, `H2O`, `NH3` |
 | `optimizer` | Optimization algorithm | `L-BFGS-B`, `COBYLA`, `SLSQP` |
 | `basis_set` | Basis set for the simulation | `sto-3g`, `cc-pvdz` |
+| `stop_reason` | Why the run ended (VQE metrics only) | `CONVERGED`, `MAX_STEPS_REACHED`, `unknown` |
 | `molecule_id` | Unique identifier for the molecule instance | `0`, `1`, `2` |
 | `backend_type` | Quantum simulation backend | `aer_simulator`, `statevector` |
 | `tier` | Batch generation tier (batch metrics only) | `sto3g`, `ccpvdz` |
 | `lane` | Batch generation lane (batch metrics only) | `cpu`, `gpu1`, `gpu2` |
+
+The `stop_reason` label is on every `qp_vqe_*` metric, the HF reference and derived
+ones included, so two runs of one molecule and optimiser that stop for different reasons
+are different series. Its values are the five stop reasons in
+[What a Run Records](../usage/configuration.md#what-a-run-records), or `unknown` when a
+result carries none. A series that tracks one run configuration still changes identity
+when the stop reason changes, so in an alert rule or a panel aggregate the label away, for
+example `max by (molecule_symbols, optimizer) (qp_vqe_hf_deviation_score)`. A join against
+`qp_sys_*` or `qp_batch_*` metrics, which do not carry the label, has to name the other
+labels in `on()`. The provisioned rule "VQE HF-Deviation
+Degraded" reads `qp_vqe_hf_deviation_score` directly, with no join, and so makes one alert
+per label set, `stop_reason` included.
 
 ## Full Metric List
 
@@ -114,26 +131,30 @@ qp_sys_cpu_load_1m{container_type}
 qp_sys_uptime_seconds{container_type}
 
 # VQE Performance Metrics
-qp_vqe_total_time{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_vqe_time{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_hamiltonian_time{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_mapping_time{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_iterations_count{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_minimum_energy{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_optimal_parameters_count{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
+qp_vqe_total_time{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_vqe_time{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_hamiltonian_time{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_mapping_time{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_iterations_count{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_steps_count{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_nfev{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_nit{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_budget_hit{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_minimum_energy{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_optimal_parameters_count{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
 
 # HF Reference Metrics
-qp_vqe_reference_energy{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_energy_error_hartree{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_energy_error_millihartree{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_hf_deviation_score{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
+qp_vqe_reference_energy{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_energy_error_hartree{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_energy_error_millihartree{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_hf_deviation_score{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
 
 # Derived Efficiency Metrics
-qp_vqe_iterations_per_second{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_time_per_iteration{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_overhead_ratio{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_efficiency{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
-qp_vqe_setup_ratio{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set}
+qp_vqe_iterations_per_second{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_time_per_iteration{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_overhead_ratio{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_efficiency{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_setup_ratio{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
 
 # Batch Progress Metrics
 qp_batch_total{tier}

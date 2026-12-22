@@ -11,8 +11,12 @@ energy: for each angle of the ansatz, which way to turn it to lower the energy.
 The analytic gradient path returns the energy and the whole gradient from one
 evaluation. An evaluation is one call of the objective function, which takes the
 angles and returns the energy of the state they prepare. An optimiser step is one
-gradient computation. Other local runs use Qiskit Aer. The pipeline gets only the
-energy from it, so the gradient has to be estimated separately.
+iteration of the optimiser; the starting point is not a step. Each step of a
+gradient optimiser needs a gradient. The optimiser may also try several step
+lengths before it accepts one (a line search), which adds evaluations.
+
+Other local runs use Qiskit Aer. The pipeline gets only the energy from it, so
+the gradient has to be estimated separately.
 
 <figure>
   <img src="https://qp-docs.codextechnologies.org/mkdocs/2026-10-rerun/analytic_gradient_path.svg"
@@ -43,9 +47,19 @@ Qiskit Algorithms provides as
 They describe one sweep backwards through the parameterised gates that gives the
 derivative at each of them, with a small, fixed number of state vectors. The
 cost grows linearly with the number of parameters, and no gate is simulated again
-for each one. The Qiskit documentation adds that it works on a statevector, so it
-scales exponentially with the number of qubits. Each evaluation on this path
-computes the energy and runs this routine, then passes both to the optimiser.
+for each one.
+
+The Qiskit documentation adds that it works on a statevector, so it scales
+exponentially with the number of qubits.
+
+Each evaluation on this path computes the energy and runs this routine, then
+passes both to the optimiser.
+
+Before the sweep, Qiskit rewrites the ansatz so that every parameterised gate is
+one the routine can differentiate. It calls this unrolling. The pipeline does it
+once per molecule and reuses the result for every evaluation. Only the circuit is
+kept; the Hamiltonian matrix is rebuilt each time (see
+[The 16-Qubit Limit](#the-16-qubit-limit)).
 
 How much time a step saves was measured, not read off the evaluation count. The
 factors per molecule are in [Benchmarking](benchmarking.md#time-to-convergence).
@@ -64,8 +78,9 @@ The pipeline picks the path itself. A run takes it when all six of these hold:
 
 !!! note "Exact run"
     A local run is exact when it has no shot count. Expectation values then come
-    straight from the statevector with no sampling noise; on this path the same
-    seed gives the same energies.
+    straight from the statevector with no sampling noise. On this path the same
+    seed gives the same result bit for bit, in any process on one machine with
+    the same library versions.
 
 Every other run takes the Aer path, or IBM Quantum with `--ibm`. Two
 combinations are refused before any computation: a gradient optimiser with a

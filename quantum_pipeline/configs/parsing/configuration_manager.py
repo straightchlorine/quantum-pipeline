@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Any
 
 from quantum_pipeline.configs import settings
+from quantum_pipeline.configs.budget import effective_budget
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
 from quantum_pipeline.monitoring import init_performance_monitoring
+from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError
 from quantum_pipeline.utils.logger import get_logger
 
 _SENSITIVE_KEYS = {
@@ -105,6 +107,10 @@ class ConfigurationManager:
 
         # create a copy thats JSON serializable
         config_dict = deepcopy(config)
+        # the file records the budgets the run uses, so --load reproduces it: --max-iterations is
+        # folded into max_steps and the default step limit is written out, not left null.
+        config_dict['max_steps'], config_dict['max_evaluations'] = effective_budget(config_dict)
+        config_dict.pop('max_iterations', None)
         config_dict['backend_config'] = self.create_backend_config(args)
         config_dict['kafka_config'] = self.create_kafka_config(args)
         config_dict['backend_config'] = config_dict['backend_config'].to_dict()
@@ -142,12 +148,30 @@ class ConfigurationManager:
             with open(file_path) as file:
                 config_dict: dict[str, Any] = json.load(file)
 
+            # A molecule file is valid JSON too (a list); only --dump writes both sections.
+            if not isinstance(config_dict, dict) or not all(
+                isinstance(config_dict.get(k), dict) for k in ('backend_config', 'kafka_config')
+            ):
+                raise InvalidSolverConfigError(
+                    f'--load {file_path}: not a configuration written by --dump '
+                    '(expected a JSON object with backend_config and kafka_config)'
+                )
+
             # reconstruct config objects
             backend_config = BackendConfig.from_dict(config_dict['backend_config'])
             kafka_config = ProducerConfig.from_dict(config_dict['kafka_config'])
 
             config_dict['backend_config'] = backend_config
             config_dict['kafka_config'] = kafka_config
+
+            # files dumped before --max-iterations became an alias of --max-steps carry
+            # max_iterations: 100, that would otherwise override the CLI and run 100 steps.
+            legacy = config_dict.pop('max_iterations', None)
+            if legacy is not None:
+                self.logger.warning(
+                    f'Ignoring max_iterations={legacy} in {file_path}: it is a deprecated alias. '
+                    'Set max_steps in the file to choose the step budget.'
+                )
 
             self.logger.info(f'Configuration loaded from:\n\n{file_path}\n')
             self.logger.debug(f'Loaded configurations:\n\n{config_dict}\n')
@@ -156,9 +180,11 @@ class ConfigurationManager:
         except FileNotFoundError:
             self.logger.error(f'Configuration file not found: {file_path}')
             raise
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
             self.logger.error(f'Failed to parse JSON configuration: {e}')
-            raise
+            raise InvalidSolverConfigError(
+                f'--load {file_path}: not a configuration written by --dump (not valid JSON: {e})'
+            ) from e
 
     def get_config(self, args: argparse.Namespace) -> dict[str, Any]:
         config_dict = dict(vars(args))

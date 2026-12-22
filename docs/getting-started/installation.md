@@ -55,7 +55,7 @@ expectation values come from the statevector, with no shot sampling (see [`--exa
     docker run --rm straightchlorine/quantum-pipeline:cpu \
         --file data/molecules.json \
         --basis sto3g \
-        --max-iterations 100
+        --max-steps 100
     ```
 
 === "GPU"
@@ -66,7 +66,7 @@ expectation values come from the statevector, with no shot sampling (see [`--exa
         --file data/molecules.json \
         --basis sto3g \
         --gpu \
-        --max-iterations 100
+        --max-steps 100
     ```
 
 GPU images require the NVIDIA Container Toolkit and Docker configured with the nvidia runtime. See the [GPU Acceleration Guide](../deployment/gpu-acceleration.md) for setup.
@@ -82,7 +82,7 @@ docker run --rm \
     --file data/molecules.json \
     --molecule-index 0 \
     --basis sto3g \
-    --max-iterations 100 \
+    --max-steps 100 \
     --report
 ```
 
@@ -146,7 +146,7 @@ See [Docker Compose Guide](../deployment/docker-compose.md) for details.
 ## Verify installation
 
 ```bash
-quantum-pipeline --file data/molecules.json --molecule-index 0 --basis sto3g --max-iterations 10
+quantum-pipeline --file data/molecules.json --molecule-index 0 --basis sto3g --max-steps 10
 ```
 
 If this completes without errors, the installation is working.

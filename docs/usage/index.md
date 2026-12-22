@@ -39,9 +39,9 @@ override the CLI flags, including `--exact`. See
 
     ---
 
-    The 10 configured classical optimizers (L-BFGS-B, COBYLA, SLSQP,
-    trust-constr, and 6 generic-config ones), their behavior modes, default iteration
-    budgets, and selection guidelines.
+    The 10 configured classical optimisers (L-BFGS-B, COBYLA, SLSQP,
+    trust-constr, and 6 generic-config ones), their behaviour modes, step and evaluation
+    limits, and selection guidelines.
 
     [:octicons-arrow-right-24: Optimizers](optimizers.md)
 

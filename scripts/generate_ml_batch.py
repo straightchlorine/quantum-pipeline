@@ -43,42 +43,42 @@ from typing import Any
 # ---------------------------------------------------------------------------
 
 REPO_ROOT = Path(__file__).parent.parent
-STATE_FILE = REPO_ROOT / "gen" / "ml_batch_state.json"
+STATE_FILE = REPO_ROOT / 'gen' / 'ml_batch_state.json'
 
 # When running inside a container (e.g. Airflow worker), the Docker daemon
 # resolves compose volume paths on the HOST filesystem. QUANTUM_PIPELINE_HOST_ROOT
 # tells us the host-side repo path so the daemon can find data/, gen/, etc.
 # The compose CLI reads the file locally (container path), but volume mounts
 # must resolve on the host.
-_HOST_ROOT = os.getenv("QUANTUM_PIPELINE_HOST_ROOT")
-COMPOSE_FILE = REPO_ROOT / "compose" / "docker-compose.ml.yaml"
+_HOST_ROOT = os.getenv('QUANTUM_PIPELINE_HOST_ROOT')
+COMPOSE_FILE = REPO_ROOT / 'compose' / 'docker-compose.ml.yaml'
 
 # Per-lane molecule files (pre-created, mounted into containers at ./data/)
 LANE_MOLECULE_FILES = {
-    "gpu1": "data/molecules.gpu1.json",   # NH3(16q), CO2(30q) - needs 6GB VRAM
-    "gpu2": "data/molecules.gpu2.json",   # LiH(12q), BeH2(14q), N2(20q), H2O(14q)
-    "cpu":  "data/molecules.cpu.json",    # H2(4q), HeH+(4q)
+    'gpu1': 'data/molecules.gpu1.json',  # NH3(16q), CO2(30q) - needs 6GB VRAM
+    'gpu2': 'data/molecules.gpu2.json',  # LiH(12q), BeH2(14q), N2(20q), H2O(14q)
+    'cpu': 'data/molecules.cpu.json',  # H2(4q), HeH+(4q)
 }
 
 # Docker Compose service names matching docker-compose.ml.yaml
 LANE_SERVICES = {
-    "gpu1": "quantum-pipeline-gpu1",
-    "gpu2": "quantum-pipeline-gpu2",
-    "cpu":  "quantum-pipeline-cpu",
+    'gpu1': 'quantum-pipeline-gpu1',
+    'gpu2': 'quantum-pipeline-gpu2',
+    'cpu': 'quantum-pipeline-cpu',
 }
 
 # Whether each lane uses GPU acceleration
 LANE_GPU = {
-    "gpu1": True,
-    "gpu2": True,
-    "cpu":  False,
+    'gpu1': True,
+    'gpu2': True,
+    'cpu': False,
 }
 
 # Optimizer phase ordering: run validated optimizers first
 OPTIMIZER_PHASES: dict[str, list[str]] = {
-    "A": ["L-BFGS-B", "COBYLA", "SLSQP"],
-    "B": ["Nelder-Mead", "Powell"],
-    "C": ["BFGS", "CG", "TNC"],
+    'A': ['L-BFGS-B', 'COBYLA', 'SLSQP'],
+    'B': ['Nelder-Mead', 'Powell'],
+    'C': ['BFGS', 'CG', 'TNC'],
 }
 
 # ---------------------------------------------------------------------------
@@ -87,49 +87,67 @@ OPTIMIZER_PHASES: dict[str, list[str]] = {
 
 TIER_CONFIGS: dict[int, dict[str, Any]] = {
     1: {
-        "basis": "sto3g",
-        "optimizers": ["L-BFGS-B", "COBYLA", "SLSQP", "Nelder-Mead", "Powell", "BFGS", "CG", "TNC"],
-        "init_strategies": ["random", "hf"],
-        "seeds": list(range(1, 26)),      # seeds 1..25
-        "ansatz": "EfficientSU2",
-        "simulation_method": "statevector",
-        "threshold": 1e-6,
-        "use_convergence": True,
-        "molecule_filter": None,          # all molecules
+        'basis': 'sto3g',
+        'optimizers': [
+            'L-BFGS-B',
+            'COBYLA',
+            'SLSQP',
+            'Nelder-Mead',
+            'Powell',
+            'BFGS',
+            'CG',
+            'TNC',
+        ],
+        'init_strategies': ['random', 'hf'],
+        'seeds': list(range(1, 26)),  # seeds 1..25
+        'ansatz': 'EfficientSU2',
+        'simulation_method': 'statevector',
+        'threshold': 1e-6,
+        'use_convergence': True,
+        'molecule_filter': None,  # all molecules
     },
     2: {
-        "basis": "6-31g",
-        "optimizers": ["L-BFGS-B", "COBYLA", "SLSQP", "Nelder-Mead", "Powell", "BFGS", "CG", "TNC"],
-        "init_strategies": ["random", "hf"],
-        "seeds": list(range(1, 16)),      # seeds 1..15
-        "ansatz": "EfficientSU2",
-        "simulation_method": "statevector",
-        "threshold": 1e-6,
-        "use_convergence": True,
-        "molecule_filter": ["H2", "HeH+", "LiH", "BeH2", "H2O"],
+        'basis': '6-31g',
+        'optimizers': [
+            'L-BFGS-B',
+            'COBYLA',
+            'SLSQP',
+            'Nelder-Mead',
+            'Powell',
+            'BFGS',
+            'CG',
+            'TNC',
+        ],
+        'init_strategies': ['random', 'hf'],
+        'seeds': list(range(1, 16)),  # seeds 1..15
+        'ansatz': 'EfficientSU2',
+        'simulation_method': 'statevector',
+        'threshold': 1e-6,
+        'use_convergence': True,
+        'molecule_filter': ['H2', 'HeH+', 'LiH', 'BeH2', 'H2O'],
     },
     3: {
-        "basis": "sto3g",
-        "optimizers": ["L-BFGS-B", "COBYLA", "Nelder-Mead"],
-        "init_strategies": ["random", "hf"],
-        "seeds": list(range(1, 16)),      # seeds 1..15
-        "ansatz_types": ["RealAmplitudes", "ExcitationPreserving"],
-        "ansatz": None,                   # iterated over ansatz_types
-        "simulation_method": "statevector",
-        "threshold": 1e-6,
-        "use_convergence": True,
-        "molecule_filter": None,
+        'basis': 'sto3g',
+        'optimizers': ['L-BFGS-B', 'COBYLA', 'Nelder-Mead'],
+        'init_strategies': ['random', 'hf'],
+        'seeds': list(range(1, 16)),  # seeds 1..15
+        'ansatz_types': ['RealAmplitudes', 'ExcitationPreserving'],
+        'ansatz': None,  # iterated over ansatz_types
+        'simulation_method': 'statevector',
+        'threshold': 1e-6,
+        'use_convergence': True,
+        'molecule_filter': None,
     },
     4: {
-        "basis": "cc-pvdz",
-        "optimizers": ["L-BFGS-B", "COBYLA", "Nelder-Mead"],
-        "init_strategies": ["random", "hf"],
-        "seeds": list(range(1, 11)),      # seeds 1..10
-        "ansatz": "EfficientSU2",
-        "simulation_method": "statevector",
-        "threshold": 1e-6,
-        "use_convergence": True,
-        "molecule_filter": ["H2", "HeH+", "LiH"],
+        'basis': 'cc-pvdz',
+        'optimizers': ['L-BFGS-B', 'COBYLA', 'Nelder-Mead'],
+        'init_strategies': ['random', 'hf'],
+        'seeds': list(range(1, 11)),  # seeds 1..10
+        'ansatz': 'EfficientSU2',
+        'simulation_method': 'statevector',
+        'threshold': 1e-6,
+        'use_convergence': True,
+        'molecule_filter': ['H2', 'HeH+', 'LiH'],
     },
 }
 
@@ -150,8 +168,8 @@ def load_state(state_file: Path) -> dict[str, dict]:
 
 def save_state(state_file: Path, state: dict) -> None:
     state_file.parent.mkdir(parents=True, exist_ok=True)
-    tmp = state_file.with_suffix(".tmp")
-    with open(tmp, "w") as f:
+    tmp = state_file.with_suffix('.tmp')
+    with open(tmp, 'w') as f:
         json.dump(state, f, indent=2, default=str)
     tmp.replace(state_file)
 
@@ -169,6 +187,7 @@ def update_run_state(state_file: Path, key: str, updates: dict) -> None:
 # Metrics push
 # ---------------------------------------------------------------------------
 
+
 def _push_batch_metrics(state_file: Path, tier: int, lanes: dict[str, list]) -> None:
     """Push batch progress gauges to PushGateway from state file.
 
@@ -176,7 +195,7 @@ def _push_batch_metrics(state_file: Path, tier: int, lanes: dict[str, list]) -> 
     so they survive script restarts. Fire-and-forget - failures are
     logged but don't break the batch run.
     """
-    pushgateway_url = os.getenv("PUSHGATEWAY_URL")
+    pushgateway_url = os.getenv('PUSHGATEWAY_URL')
     if not pushgateway_url:
         return
 
@@ -186,10 +205,12 @@ def _push_batch_metrics(state_file: Path, tier: int, lanes: dict[str, list]) -> 
     lines = [f'qp_batch_total{{tier="{tier}"}} {total}']
 
     for lane, runs in lanes.items():
-        lane_keys = {r["key"] for r in runs}
-        done = sum(1 for k in lane_keys if state.get(k, {}).get("state") == "done")
-        failed = sum(1 for k in lane_keys if state.get(k, {}).get("state") in ("failed", "timed_out"))
-        in_prog = sum(1 for k in lane_keys if state.get(k, {}).get("state") == "in_progress")
+        lane_keys = {r['key'] for r in runs}
+        done = sum(1 for k in lane_keys if state.get(k, {}).get('state') == 'done')
+        failed = sum(
+            1 for k in lane_keys if state.get(k, {}).get('state') in ('failed', 'timed_out')
+        )
+        in_prog = sum(1 for k in lane_keys if state.get(k, {}).get('state') == 'in_progress')
         pending = len(lane_keys) - done - failed - in_prog
 
         lines.append(f'qp_batch_done{{tier="{tier}",lane="{lane}"}} {done}')
@@ -201,27 +222,32 @@ def _push_batch_metrics(state_file: Path, tier: int, lanes: dict[str, list]) -> 
         timestamps = []
         for k in lane_keys:
             entry = state.get(k, {})
-            if entry.get("state") == "done" and entry.get("completed_at"):
-                timestamps.append(datetime.fromisoformat(entry["completed_at"]).timestamp())
+            if entry.get('state') == 'done' and entry.get('completed_at'):
+                timestamps.append(datetime.fromisoformat(entry['completed_at']).timestamp())
         if timestamps:
-            lines.append(f'qp_batch_last_completion_ts{{tier="{tier}",lane="{lane}"}} {max(timestamps)}')
+            lines.append(
+                f'qp_batch_last_completion_ts{{tier="{tier}",lane="{lane}"}} {max(timestamps)}'
+            )
 
-    payload = "\n".join(lines) + "\n"
-    url = f"{pushgateway_url}/metrics/job/qp-batch/tier/{tier}"
+    payload = '\n'.join(lines) + '\n'
+    url = f'{pushgateway_url}/metrics/job/qp-batch/tier/{tier}'
 
     try:
         req = urllib.request.Request(  # noqa: S310
-            url, data=payload.encode(), method="POST",
-            headers={"Content-Type": "text/plain"},
+            url,
+            data=payload.encode(),
+            method='POST',
+            headers={'Content-Type': 'text/plain'},
         )
         urllib.request.urlopen(req, timeout=5)  # noqa: S310
     except Exception:
-        logger.debug("Failed to push batch metrics to %s", url, exc_info=True)
+        logger.debug('Failed to push batch metrics to %s', url, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
 # Run key
 # ---------------------------------------------------------------------------
+
 
 def make_run_key(
     lane: str,
@@ -239,7 +265,7 @@ def make_run_key(
     in the key, those runs collide — once Tier 1 marks a key 'done', the higher-basis
     tier sees it already complete and is silently skipped while reporting 100%.
     """
-    return f"{lane}__{basis}__{molecule}__{optimizer}__{init_strategy}__seed{seed}__{ansatz}"
+    return f'{lane}__{basis}__{molecule}__{optimizer}__{init_strategy}__seed{seed}__{ansatz}'
 
 
 # ---------------------------------------------------------------------------
@@ -248,10 +274,11 @@ def make_run_key(
 
 # Maps lane names to the Docker image they require
 LANE_IMAGES = {
-    "gpu1": "quantum-pipeline:gpu",
-    "gpu2": "quantum-pipeline:gpu",
-    "cpu":  "quantum-pipeline:cpu",
+    'gpu1': 'quantum-pipeline:gpu',
+    'gpu2': 'quantum-pipeline:gpu',
+    'cpu': 'quantum-pipeline:cpu',
 }
+
 
 def verify_images(lanes: dict[str, list]) -> None:
     """Verify required Docker images exist locally.
@@ -263,7 +290,7 @@ def verify_images(lanes: dict[str, list]) -> None:
     missing = []
     for image_tag in sorted(needed):
         result = subprocess.run(
-            ["docker", "image", "inspect", image_tag],
+            ['docker', 'image', 'inspect', image_tag],
             capture_output=True,
         )
         if result.returncode != 0:
@@ -271,15 +298,16 @@ def verify_images(lanes: dict[str, list]) -> None:
 
     if missing:
         raise RuntimeError(
-            f"Missing Docker images: {', '.join(missing)}. "
-            f"The build_images DAG task should run first, or build manually: just docker-build all"
+            f'Missing Docker images: {", ".join(missing)}. '
+            f'The build_images DAG task should run first, or build manually: just docker-build all'
         )
-    logger.info("All required images present: %s", ", ".join(sorted(needed)))
+    logger.info('All required images present: %s', ', '.join(sorted(needed)))
 
 
 # ---------------------------------------------------------------------------
 # Docker command builder
 # ---------------------------------------------------------------------------
+
 
 def build_docker_command(
     service: str,
@@ -294,43 +322,58 @@ def build_docker_command(
 ) -> list[str]:
     """Build the `docker compose run --rm` command for one VQE invocation."""
     cmd = [
-        "docker", "compose",
-        "-p", "ml",
-        "-f", str(COMPOSE_FILE),
+        'docker',
+        'compose',
+        '-p',
+        'ml',
+        '-f',
+        str(COMPOSE_FILE),
     ]
 
     # When running inside a container, volume paths in the compose file
     # (e.g. ../data:/usr/src/...) must resolve on the host filesystem.
     # --project-directory tells the daemon the host-side base path.
     if _HOST_ROOT:
-        cmd.extend(["--project-directory", str(Path(_HOST_ROOT) / "compose")])
+        cmd.extend(['--project-directory', str(Path(_HOST_ROOT) / 'compose')])
 
-    cmd.extend([
-        "--profile", "batch",
-        "run", "--rm",
-        service,
-        "--file", f"./{molecule_file}",
-        "--kafka",
-        "--basis", config["basis"],
-        "--optimizer", optimizer,
-        "--init-strategy", init_strategy,
-        "--seed", str(seed),
-        "--ansatz", ansatz,
-        "--simulation-method", config["simulation_method"],
-        "--log-level", "INFO",
-        # Sampled shots with a gradient optimizer raise InvalidSolverConfigError,
-        # and the dataset wants noise-free trajectories, so every run is exact.
-        "--exact",
-    ])
+    cmd.extend(
+        [
+            '--profile',
+            'batch',
+            'run',
+            '--rm',
+            service,
+            '--file',
+            f'./{molecule_file}',
+            '--kafka',
+            '--basis',
+            config['basis'],
+            '--optimizer',
+            optimizer,
+            '--init-strategy',
+            init_strategy,
+            '--seed',
+            str(seed),
+            '--ansatz',
+            ansatz,
+            '--simulation-method',
+            config['simulation_method'],
+            '--log-level',
+            'INFO',
+            # Sampled shots with a gradient optimizer raise InvalidSolverConfigError,
+            # and the dataset wants noise-free trajectories, so every run is exact.
+            '--exact',
+        ]
+    )
 
     if molecule_index is not None:
-        cmd.extend(["--molecule-index", str(molecule_index)])
+        cmd.extend(['--molecule-index', str(molecule_index)])
 
     if use_gpu:
-        cmd.append("--gpu")
+        cmd.append('--gpu')
 
-    if config.get("use_convergence"):
-        cmd.extend(["--convergence", "--threshold", str(config["threshold"])])
+    if config.get('use_convergence'):
+        cmd.extend(['--convergence', '--threshold', str(config['threshold'])])
 
     return cmd
 
@@ -338,6 +381,7 @@ def build_docker_command(
 # ---------------------------------------------------------------------------
 # Experiment runner
 # ---------------------------------------------------------------------------
+
 
 def run_experiment(
     run_key: str,
@@ -356,57 +400,91 @@ def run_experiment(
 ) -> bool:
     """Execute a single VQE invocation for one molecule. Returns True on success."""
     cmd = build_docker_command(
-        service, molecule_file, optimizer, init_strategy,
-        seed, ansatz, config, use_gpu, molecule_index=molecule_index,
+        service,
+        molecule_file,
+        optimizer,
+        init_strategy,
+        seed,
+        ansatz,
+        config,
+        use_gpu,
+        molecule_index=molecule_index,
     )
 
-    update_run_state(state_file, run_key, {
-        "state": "in_progress",
-        "started_at": datetime.now(timezone.utc).isoformat(),
-        "command": " ".join(cmd),
-    })
+    update_run_state(
+        state_file,
+        run_key,
+        {
+            'state': 'in_progress',
+            'started_at': datetime.now(timezone.utc).isoformat(),
+            'command': ' '.join(cmd),
+        },
+    )
     _push_batch_metrics(state_file, tier, lanes)
 
-    run_timeout = int(os.getenv("RUN_TIMEOUT", "0")) or None
-    logger.info("[%s] Starting: %s | opt=%s init=%s seed=%d ansatz=%s",
-                service, run_key.split("__")[0], optimizer, init_strategy, seed, ansatz)
+    run_timeout = int(os.getenv('RUN_TIMEOUT', '0')) or None
+    logger.info(
+        '[%s] Starting: %s | opt=%s init=%s seed=%d ansatz=%s',
+        service,
+        run_key.split('__')[0],
+        optimizer,
+        init_strategy,
+        seed,
+        ansatz,
+    )
     try:
         result = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, timeout=run_timeout)
         if result.returncode == 0:
-            update_run_state(state_file, run_key, {
-                "state": "done",
-                "completed_at": datetime.now(timezone.utc).isoformat(),
-                "return_code": 0,
-            })
-            logger.info("[%s] Done: %s", service, run_key)
+            update_run_state(
+                state_file,
+                run_key,
+                {
+                    'state': 'done',
+                    'completed_at': datetime.now(timezone.utc).isoformat(),
+                    'return_code': 0,
+                },
+            )
+            logger.info('[%s] Done: %s', service, run_key)
             _push_batch_metrics(state_file, tier, lanes)
             return True
-        stderr_tail = result.stderr[-2000:].decode(errors="replace") if result.stderr else None
-        update_run_state(state_file, run_key, {
-            "state": "failed",
-            "completed_at": datetime.now(timezone.utc).isoformat(),
-            "return_code": result.returncode,
-            **({"stderr_tail": stderr_tail} if stderr_tail else {}),
-        })
-        logger.error("[%s] Failed (rc=%d): %s", service, result.returncode, run_key)
+        stderr_tail = result.stderr[-2000:].decode(errors='replace') if result.stderr else None
+        update_run_state(
+            state_file,
+            run_key,
+            {
+                'state': 'failed',
+                'completed_at': datetime.now(timezone.utc).isoformat(),
+                'return_code': result.returncode,
+                **({'stderr_tail': stderr_tail} if stderr_tail else {}),
+            },
+        )
+        logger.error('[%s] Failed (rc=%d): %s', service, result.returncode, run_key)
         _push_batch_metrics(state_file, tier, lanes)
         return False
     except subprocess.TimeoutExpired:
-        update_run_state(state_file, run_key, {
-            "state": "timed_out",
-            "completed_at": datetime.now(timezone.utc).isoformat(),
-            "error": f"subprocess timed out after {run_timeout}s",
-        })
-        logger.error("[%s] Timed out after %ss: %s", service, run_timeout, run_key)
+        update_run_state(
+            state_file,
+            run_key,
+            {
+                'state': 'timed_out',
+                'completed_at': datetime.now(timezone.utc).isoformat(),
+                'error': f'subprocess timed out after {run_timeout}s',
+            },
+        )
+        logger.error('[%s] Timed out after %ss: %s', service, run_timeout, run_key)
         _push_batch_metrics(state_file, tier, lanes)
         return False
     except Exception as exc:
-        update_run_state(state_file, run_key, {
-            "state": "failed",
-            "completed_at": datetime.now(timezone.utc).isoformat(),
-            "error": str(exc),
-        })
-        logger.error("[%s] Error: %s - %s", service, run_key, exc)
+        update_run_state(
+            state_file,
+            run_key,
+            {
+                'state': 'failed',
+                'completed_at': datetime.now(timezone.utc).isoformat(),
+                'error': str(exc),
+            },
+        )
+        logger.error('[%s] Error: %s - %s', service, run_key, exc)
         _push_batch_metrics(state_file, tier, lanes)
         return False
 
@@ -414,6 +492,7 @@ def run_experiment(
 # ---------------------------------------------------------------------------
 # Matrix generator
 # ---------------------------------------------------------------------------
+
 
 def _phase_sorted_optimizers(optimizers: list[str]) -> list[str]:
     """Return optimizers in phase order (A → B → C), then any unlisted ones."""
@@ -438,9 +517,9 @@ def generate_run_matrix(
     For Tier 3 (multiple ansatz types), iterates over ansatz_types.
     Returns: {lane -> [run_dict, ...]}
     """
-    molecule_filter: list[str] | None = config.get("molecule_filter")
-    ansatz_types: list[str] = config.get("ansatz_types") or [config["ansatz"]]
-    optimizers = _phase_sorted_optimizers(config["optimizers"])
+    molecule_filter: list[str] | None = config.get('molecule_filter')
+    ansatz_types: list[str] = config.get('ansatz_types') or [config['ansatz']]
+    optimizers = _phase_sorted_optimizers(config['optimizers'])
 
     # Determine which lanes are active and load their molecules
     active_lanes: dict[str, list[dict]] = {}
@@ -448,14 +527,12 @@ def generate_run_matrix(
     for lane, mol_file in lane_molecule_files.items():
         mol_path = REPO_ROOT / mol_file
         if not mol_path.exists():
-            logger.warning("Molecule file not found for lane %s: %s", lane, mol_path)
+            logger.warning('Molecule file not found for lane %s: %s', lane, mol_path)
             continue
         with open(mol_path) as f:
             lane_mols = json.load(f)
         if molecule_filter:
-            lane_mols_filtered = [
-                m for m in lane_mols if m["name"] in molecule_filter
-            ]
+            lane_mols_filtered = [m for m in lane_mols if m['name'] in molecule_filter]
             if not lane_mols_filtered:
                 continue
         active_lanes[lane] = lane_mols
@@ -466,33 +543,41 @@ def generate_run_matrix(
     for lane, lane_mols in active_lanes.items():
         mol_file = lane_files[lane]
         # Build per-molecule index mapping (before filtering)
-        mol_index_by_name = {m["name"]: i for i, m in enumerate(lane_mols)}
+        mol_index_by_name = {m['name']: i for i, m in enumerate(lane_mols)}
         mols_to_run = lane_mols
         if molecule_filter:
-            mols_to_run = [m for m in lane_mols if m["name"] in molecule_filter]
+            mols_to_run = [m for m in lane_mols if m['name'] in molecule_filter]
 
         for mol_data in mols_to_run:
-            mol_name = mol_data["name"]
+            mol_name = mol_data['name']
             mol_idx = mol_index_by_name[mol_name]
             for ansatz in ansatz_types:
                 for optimizer in optimizers:
-                    for init_strategy in config["init_strategies"]:
-                        for seed in config["seeds"]:
+                    for init_strategy in config['init_strategies']:
+                        for seed in config['seeds']:
                             key = make_run_key(
-                                lane, config["basis"], optimizer, init_strategy, seed, ansatz, mol_name
+                                lane,
+                                config['basis'],
+                                optimizer,
+                                init_strategy,
+                                seed,
+                                ansatz,
+                                mol_name,
                             )
-                            lanes[lane].append({
-                                "key": key,
-                                "lane": lane,
-                                "optimizer": optimizer,
-                                "init_strategy": init_strategy,
-                                "seed": seed,
-                                "ansatz": ansatz,
-                                "molecule_file": mol_file,
-                                "molecule_index": mol_idx,
-                                "molecule_name": mol_name,
-                                "config": config,
-                            })
+                            lanes[lane].append(
+                                {
+                                    'key': key,
+                                    'lane': lane,
+                                    'optimizer': optimizer,
+                                    'init_strategy': init_strategy,
+                                    'seed': seed,
+                                    'ansatz': ansatz,
+                                    'molecule_file': mol_file,
+                                    'molecule_index': mol_idx,
+                                    'molecule_name': mol_name,
+                                    'config': config,
+                                }
+                            )
 
     return lanes
 
@@ -500,6 +585,7 @@ def generate_run_matrix(
 # ---------------------------------------------------------------------------
 # Lane runner
 # ---------------------------------------------------------------------------
+
 
 def run_lane(
     lane: str,
@@ -513,43 +599,49 @@ def run_lane(
     """Process all runs for a single hardware lane sequentially."""
     service = LANE_SERVICES[lane]
     use_gpu = LANE_GPU[lane]
-    results = {"done": 0, "skipped": 0, "failed": 0}
+    results = {'done': 0, 'skipped': 0, 'failed': 0}
 
     for run in runs:
-        key = run["key"]
-        if state.get(key, {}).get("state") == "done":
-            results["skipped"] += 1
+        key = run['key']
+        if state.get(key, {}).get('state') == 'done':
+            results['skipped'] += 1
             continue
 
         if dry_run:
             cmd = build_docker_command(
-                service, run["molecule_file"], run["optimizer"],
-                run["init_strategy"], run["seed"], run["ansatz"],
-                run["config"], use_gpu, molecule_index=run.get("molecule_index"),
+                service,
+                run['molecule_file'],
+                run['optimizer'],
+                run['init_strategy'],
+                run['seed'],
+                run['ansatz'],
+                run['config'],
+                use_gpu,
+                molecule_index=run.get('molecule_index'),
             )
-            logger.info("[DRY RUN][%s] %s", lane, " ".join(cmd))
-            results["done"] += 1
+            logger.info('[DRY RUN][%s] %s', lane, ' '.join(cmd))
+            results['done'] += 1
             continue
 
         success = run_experiment(
             run_key=key,
             service=service,
-            molecule_file=run["molecule_file"],
-            optimizer=run["optimizer"],
-            init_strategy=run["init_strategy"],
-            seed=run["seed"],
-            ansatz=run["ansatz"],
-            config=run["config"],
+            molecule_file=run['molecule_file'],
+            optimizer=run['optimizer'],
+            init_strategy=run['init_strategy'],
+            seed=run['seed'],
+            ansatz=run['ansatz'],
+            config=run['config'],
             use_gpu=use_gpu,
             state_file=state_file,
             tier=tier,
             lanes=lanes,
-            molecule_index=run.get("molecule_index"),
+            molecule_index=run.get('molecule_index'),
         )
         if success:
-            results["done"] += 1
+            results['done'] += 1
         else:
-            results["failed"] += 1
+            results['failed'] += 1
 
     return results
 
@@ -558,13 +650,14 @@ def run_lane(
 # Status reporter
 # ---------------------------------------------------------------------------
 
+
 def _compute_durations(runs: list[dict]) -> list[float]:
     """Parse start/end timestamps from completed runs and return durations in seconds."""
     durations = []
     for r in runs:
         try:
-            start = datetime.fromisoformat(r["started_at"])
-            end = datetime.fromisoformat(r["completed_at"])
+            start = datetime.fromisoformat(r['started_at'])
+            end = datetime.fromisoformat(r['completed_at'])
         except (KeyError, ValueError):
             logging.debug('Skipping duration for run with invalid timestamps')
             continue
@@ -576,39 +669,38 @@ def print_status(state_file: Path, lanes: dict[str, list[dict]]) -> None:
     state = load_state(state_file)
     total = sum(len(v) for v in lanes.values())
 
-    counts = {"done": 0, "in_progress": 0, "failed": 0}
+    counts = {'done': 0, 'in_progress': 0, 'failed': 0}
     for entry in state.values():
-        s = entry.get("state", "pending")
+        s = entry.get('state', 'pending')
         if s in counts:
             counts[s] += 1
-    pending = total - counts["done"] - counts["in_progress"] - counts["failed"]
+    pending = total - counts['done'] - counts['in_progress'] - counts['failed']
 
-    print(f"\n{'='*60}")
-    print("  VQE Batch Generation Status")
-    print(f"{'='*60}")
-    print(f"  Total invocations: {total}")
+    print(f'\n{"=" * 60}')
+    print('  VQE Batch Generation Status')
+    print(f'{"=" * 60}')
+    print(f'  Total invocations: {total}')
     pct = 100 * counts['done'] // total if total else 0
-    print(f"  Done:              {counts['done']} ({pct}%)")
-    print(f"  In progress:       {counts['in_progress']}")
-    print(f"  Pending:           {pending}")
-    print(f"  Failed:            {counts['failed']}")
+    print(f'  Done:              {counts["done"]} ({pct}%)')
+    print(f'  In progress:       {counts["in_progress"]}')
+    print(f'  Pending:           {pending}')
+    print(f'  Failed:            {counts["failed"]}')
 
-    print("\n  Per-lane breakdown:")
+    print('\n  Per-lane breakdown:')
     for lane, runs in lanes.items():
-        lane_keys = {r["key"] for r in runs}
-        l_done = sum(1 for k, v in state.items() if k in lane_keys and v.get("state") == "done")
-        l_fail = sum(1 for k, v in state.items() if k in lane_keys and v.get("state") == "failed")
-        print(f"    {lane:6s}: {l_done}/{len(runs)} done, {l_fail} failed")
+        lane_keys = {r['key'] for r in runs}
+        l_done = sum(1 for k, v in state.items() if k in lane_keys and v.get('state') == 'done')
+        l_fail = sum(1 for k, v in state.items() if k in lane_keys and v.get('state') == 'failed')
+        print(f'    {lane:6s}: {l_done}/{len(runs)} done, {l_fail} failed')
 
     # ETA estimate from recent completed runs
     completed = [
-        v for v in state.values()
-        if v.get("state") == "done"
-        and v.get("started_at")
-        and v.get("completed_at")
+        v
+        for v in state.values()
+        if v.get('state') == 'done' and v.get('started_at') and v.get('completed_at')
     ]
     if completed and pending > 0:
-        recent = completed[-min(20, len(completed)):]
+        recent = completed[-min(20, len(completed)) :]
         durations = _compute_durations(recent)
         if durations:
             avg_sec = sum(durations) / len(durations)
@@ -616,57 +708,60 @@ def print_status(state_file: Path, lanes: dict[str, list[dict]]) -> None:
             eta_sec = (pending / 3) * avg_sec
             eta_h = int(eta_sec // 3600)
             eta_m = int((eta_sec % 3600) // 60)
-            print(f"\n  ETA: ~{eta_h}h {eta_m}m  (avg {avg_sec:.0f}s/invocation, {pending} pending, 3 lanes parallel)")
+            print(
+                f'\n  ETA: ~{eta_h}h {eta_m}m  (avg {avg_sec:.0f}s/invocation, {pending} pending, 3 lanes parallel)'
+            )
 
-    print(f"{'='*60}\n")
+    print(f'{"=" * 60}\n')
 
 
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
+
 def setup_logging(level: str) -> None:
     logging.basicConfig(
-        format="%(asctime)s [%(levelname)s] %(message)s",
+        format='%(asctime)s [%(levelname)s] %(message)s',
         level=getattr(logging, level.upper(), logging.INFO),
-        datefmt="%Y-%m-%d %H:%M:%S",
+        datefmt='%Y-%m-%d %H:%M:%S',
     )
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="VQE ML batch generation script",
+        description='VQE ML batch generation script',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
     )
     parser.add_argument(
-        "--tier",
+        '--tier',
         type=int,
         choices=list(TIER_CONFIGS.keys()),
         default=1,
-        help="Dataset tier to generate (default: 1)",
+        help='Dataset tier to generate (default: 1)',
     )
     parser.add_argument(
-        "--status",
-        action="store_true",
-        help="Print current generation status and exit",
+        '--status',
+        action='store_true',
+        help='Print current generation status and exit',
     )
     parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Print docker commands without executing them",
+        '--dry-run',
+        action='store_true',
+        help='Print docker commands without executing them',
     )
     parser.add_argument(
-        "--log-level",
-        default="INFO",
-        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
-        help="Logging level (default: INFO)",
+        '--log-level',
+        default='INFO',
+        choices=['DEBUG', 'INFO', 'WARNING', 'ERROR'],
+        help='Logging level (default: INFO)',
     )
     parser.add_argument(
-        "--state-file",
+        '--state-file',
         type=Path,
         default=STATE_FILE,
-        help=f"Path to state JSON file (default: {STATE_FILE})",
+        help=f'Path to state JSON file (default: {STATE_FILE})',
     )
     return parser.parse_args(argv)
 
@@ -680,7 +775,9 @@ def main(argv: list[str] | None = None) -> int:
     lanes = generate_run_matrix(config, LANE_MOLECULE_FILES)
 
     if not lanes:
-        logger.error("No active lanes for tier %d - check molecule filter and lane files", args.tier)
+        logger.error(
+            'No active lanes for tier %d - check molecule filter and lane files', args.tier
+        )
         return 1
 
     total = sum(len(v) for v in lanes.values())
@@ -690,17 +787,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     state = load_state(state_file)
-    done_count = sum(1 for e in state.values() if e.get("state") == "done")
+    done_count = sum(1 for e in state.values() if e.get('state') == 'done')
     if done_count > 0:
-        logger.info("Resuming: %d/%d invocations already complete", done_count, total)
+        logger.info('Resuming: %d/%d invocations already complete', done_count, total)
 
     logger.info(
-        "Tier %d | %d invocations across %d lanes | basis=%s optimizers=%s",
-        args.tier, total, len(lanes), config["basis"], config["optimizers"],
+        'Tier %d | %d invocations across %d lanes | basis=%s optimizers=%s',
+        args.tier,
+        total,
+        len(lanes),
+        config['basis'],
+        config['optimizers'],
     )
 
     if args.dry_run:
-        logger.info("Dry-run mode - no containers will be started")
+        logger.info('Dry-run mode - no containers will be started')
 
     if not args.dry_run:
         verify_images(lanes)
@@ -711,30 +812,38 @@ def main(argv: list[str] | None = None) -> int:
     with ThreadPoolExecutor(max_workers=3) as executor:
         futures = {
             lane: executor.submit(
-                run_lane, lane, runs, state, state_file, args.dry_run,
-                tier=args.tier, lanes=lanes,
+                run_lane,
+                lane,
+                runs,
+                state,
+                state_file,
+                args.dry_run,
+                tier=args.tier,
+                lanes=lanes,
             )
             for lane, runs in lanes.items()
         }
         all_results = {lane: f.result() for lane, f in futures.items()}
 
-    total_done = sum(r["done"] for r in all_results.values())
-    total_skipped = sum(r["skipped"] for r in all_results.values())
-    total_failed = sum(r["failed"] for r in all_results.values())
+    total_done = sum(r['done'] for r in all_results.values())
+    total_skipped = sum(r['skipped'] for r in all_results.values())
+    total_failed = sum(r['failed'] for r in all_results.values())
 
     logger.info(
-        "Finished | done=%d skipped=%d failed=%d",
-        total_done, total_skipped, total_failed,
+        'Finished | done=%d skipped=%d failed=%d',
+        total_done,
+        total_skipped,
+        total_failed,
     )
 
     if total_failed > 0:
         logger.warning(
-            "%d invocations failed - rerun to resume (completed runs will be skipped)",
+            '%d invocations failed - rerun to resume (completed runs will be skipped)',
             total_failed,
         )
         return 1
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main())

@@ -203,6 +203,11 @@ class TestPrometheusExport:
             'vqe_time': 32.43,
             'minimum_energy': -1.1744,
             'iterations_count': 150,
+            'steps_count': 40,
+            'nfev': 150,
+            'nit': 40,
+            'budget_hit': 1,
+            'stop_reason': 'MAX_STEPS_REACHED',
             'optimal_parameters_count': 4,
             'reference_energy': -1.17447901,
             'energy_error_hartree': 0.00007901,
@@ -220,6 +225,17 @@ class TestPrometheusExport:
         assert 'qp_vqe_minimum_energy' in prometheus_output
         assert 'qp_vqe_hf_deviation_score' in prometheus_output
         assert 'qp_vqe_iterations_count' in prometheus_output
+
+        # Step and stop-state metrics: numbers become samples, the message is a label
+        assert 'qp_vqe_steps_count{' in prometheus_output
+        assert 'qp_vqe_nfev{' in prometheus_output
+        assert 'qp_vqe_nit{' in prometheus_output
+        assert any(
+            line.startswith('qp_vqe_budget_hit{') and line.endswith(' 1')
+            for line in prometheus_output.splitlines()
+        )
+        assert 'stop_reason="MAX_STEPS_REACHED"' in prometheus_output
+        assert 'qp_vqe_stop_reason' not in prometheus_output
 
         # Verify labels are present
         assert 'container_type="CPU_TEST"' in prometheus_output

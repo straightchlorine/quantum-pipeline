@@ -197,7 +197,8 @@ docker run --rm --gpus all \
 | `--kafka` | Enable Kafka output |
 | `--topic <name>` | Kafka topic name for results |
 | `--simulation-method <method>` | Simulation method, e.g. `statevector` or `automatic` (full list in [Environment Variables](environment-variables.md); `tensor_network` requires `--gpu`) |
-| `--max-iterations <n>` | Maximum VQE optimizer iterations |
+| `--max-steps <n>` | Maximum optimiser steps (default: `300`) |
+| `--max-evaluations <n>` | Ceiling on energy evaluations (default: `30000`) |
 | `--convergence` | Enable convergence threshold |
 | `--threshold <value>` | Convergence threshold value (default: `1e-6`) |
 | `--optimizer <name>` | Optimizer algorithm (e.g., `L-BFGS-B`, `COBYLA`) |

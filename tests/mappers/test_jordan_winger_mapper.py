@@ -1,5 +1,6 @@
 """Tests for Jordan-Wigner mapper implementation."""
 
+import numpy as np
 import pytest
 from qiskit_nature.second_q.mappers import JordanWignerMapper as JordanWignerMapperQiskit
 from qiskit_nature.second_q.operators import FermionicOp
@@ -153,3 +154,37 @@ class TestJordanWignerMapper:
         """Test that get_qiskit_mapper returns a qiskit-nature JordanWignerMapper."""
         qiskit_mapper = mapper.get_qiskit_mapper()
         assert isinstance(qiskit_mapper, JordanWignerMapperQiskit)
+
+    @staticmethod
+    def _molecular_like_terms():
+        return [
+            ('', 0.5),
+            ('+_0 -_0', 1.1),
+            ('+_1 -_1', 0.7),
+            ('+_0 -_1', 0.3),
+            ('+_1 -_0', 0.3),
+            ('+_0 +_1 -_1 -_0', 0.2),
+        ]
+
+    def test_input_term_order_does_not_change_the_operator(self, mapper):
+        """The driver's term order follows string hashes, so the mapper must not depend on it."""
+        terms = self._molecular_like_terms()
+
+        forward = mapper.map(FermionicOp(dict(terms)))
+        backward = mapper.map(FermionicOp(dict(reversed(terms))))
+
+        assert forward.paulis.to_labels() == backward.paulis.to_labels()
+        np.testing.assert_array_equal(forward.coeffs, backward.coeffs)
+
+    def test_output_terms_are_sorted(self, mapper):
+        qubit_op = mapper.map(FermionicOp(dict(self._molecular_like_terms())))
+
+        assert qubit_op.paulis.to_labels() == qubit_op.sort().paulis.to_labels()
+
+    def test_sorting_leaves_the_operator_unchanged(self, mapper):
+        op = FermionicOp(dict(self._molecular_like_terms()))
+
+        ours = mapper.map(op).to_matrix()
+        reference = JordanWignerMapperQiskit().map(op).to_matrix()
+
+        np.testing.assert_allclose(ours, reference, rtol=0, atol=1e-10)

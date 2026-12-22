@@ -7,6 +7,10 @@ Uses a real AerSimulator on a tiny 2-qubit Hamiltonian (no PySCF needed),
 so the two runs complete in seconds.
 """
 
+import os
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 from qiskit.quantum_info import SparsePauliOp
@@ -33,7 +37,7 @@ def _solve(seed):
     solver = VQESolver(
         qubit_op=SparsePauliOp.from_list([('ZZ', 1.0), ('XI', 0.5), ('IX', 0.5)]),
         backend_config=_statevector_backend_config(),
-        max_iterations=15,
+        max_steps=15,
         optimizer='COBYLA',
         ansatz_reps=1,
         default_shots=512,
@@ -61,3 +65,38 @@ def test_different_seeds_differ():
     energies_a = [float(p.result) for p in _solve(0).iteration_list]
     energies_b = [float(p.result) for p in _solve(1).iteration_list]
     assert energies_a != energies_b
+
+
+# qiskit-nature emits Hamiltonian terms in string-hash order, so the mapped operator, and with it
+# every energy's rounding, followed PYTHONHASHSEED until the mapper fixed the order.
+_MAPPED_OPERATOR_PROBE = """
+import hashlib
+
+from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
+from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
+
+from quantum_pipeline.mappers import JordanWignerMapper
+
+molecule = MoleculeInfo(symbols=['H', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 0.7414)])
+problem = PySCFDriver.from_molecule(molecule, basis='sto3g').run()
+operator = JordanWignerMapper().map(problem.second_q_ops()[0])
+payload = repr((operator.paulis.to_labels(), operator.coeffs.tolist()))
+print(hashlib.sha256(payload.encode()).hexdigest())
+"""
+
+
+@pytest.mark.slow
+def test_mapped_operator_is_identical_across_hash_seeds():
+    digests = set()
+    for hash_seed in ('0', '1', '2', '3'):
+        run = subprocess.run(  # noqa: S603
+            [sys.executable, '-c', _MAPPED_OPERATOR_PROBE],
+            env={**os.environ, 'PYTHONHASHSEED': hash_seed},
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=300,
+        )
+        digests.add(run.stdout.strip().splitlines()[-1])
+
+    assert len(digests) == 1

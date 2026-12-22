@@ -129,7 +129,8 @@ it. Where another page owns the detail, the answer links to it.
 ??? question "Why do I get different results with the same --seed?"
     With `--seed` the starting angles, and the simulator and transpiler where the
     run uses them, are seeded, so a rerun starts from the same point. On the
-    analytic path two such runs end on the same energy. On the Aer path they can
+    analytic path two such runs agree bit for bit, in any process on one machine with the
+    same library versions. On the Aer path they can
     end slightly apart: in the benchmark, identical reruns ended up to about
     3.5e-4 Ha apart, and the CPU and GPU lanes differed by similar amounts (see
     [Reproducibility](../scientific/benchmarking.md#reproducibility)). Without
@@ -151,8 +152,8 @@ it. Where another page owns the detail, the answer links to it.
     The log prints `Best energy`, which is the electronic energy only, and then
     `Total energy (electronic + nuclear repulsion)`; compare the total with the
     Hartree-Fock reference and with literature values. The report's "Minimum
-    Energy" is the electronic value too. The log also gives the iteration count
-    (each iteration is one energy evaluation), the Hamiltonian, mapping and VQE
+    Energy" is the electronic value too. The log also gives the number of energy
+    evaluations and of optimiser steps, the Hamiltonian, mapping and VQE
     times, and, with `--convergence`, whether the optimiser converged. A worked
     example is in
     [Quick Start](../getting-started/quick-start.md#expected-output).

@@ -115,7 +115,7 @@ echo ""
 
 # --- step 4: vqe run -> kafka ---
 
-echo "Step 4: VQE simulation -> Kafka (H2, sto3g, max 50 iterations)"
+echo "Step 4: VQE simulation -> Kafka (H2, sto3g, max 50 steps)"
 
 KAFKA_SERVERS="localhost:${KAFKA_EXTERNAL_PORT:-9094}"
 
@@ -128,11 +128,11 @@ else
     cat > "$SMOKE_MOL" <<'JSON'
 [{"symbols":["H","H"],"coords":[[0.0,0.0,0.0],[0.0,0.0,0.74]],"multiplicity":1,"charge":0,"units":"angstrom","masses":[1.008,1.008]}]
 JSON
-    log "Running H2 VQE (max_iterations=50, sto3g, Kafka enabled)..."
+    log "Running H2 VQE (max_steps=50, sto3g, Kafka enabled)..."
     if KAFKA_SERVERS="${KAFKA_SERVERS}" python3 -m quantum_pipeline \
         --file "$SMOKE_MOL" \
         --basis sto3g \
-        --max-iterations 50 \
+        --max-steps 50 \
         --kafka \
         --servers "${KAFKA_SERVERS}" \
         --seed 42 \

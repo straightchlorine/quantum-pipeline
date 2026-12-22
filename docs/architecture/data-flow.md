@@ -66,7 +66,7 @@ runs four phases:
 1. **Molecule loading** - parse JSON, validate fields, create `MoleculeInfo`
 2. **Hamiltonian construction** - PySCF orbital calculation building the second-quantized operator (timed as `hamiltonian_time`)
 3. **Jordan-Wigner mapping** - map the fermionic operator to a qubit operator (timed separately as `mapping_time`)
-4. **VQE optimization** - `VQESolver.solve()` builds the ansatz and initial parameters (random or HF), then runs `scipy.optimize.minimize` with `EstimatorV2`, recording per-iteration energy and parameters
+4. **VQE optimisation** - `VQESolver.solve()` builds the ansatz and initial parameters (random or HF), then runs `scipy.optimize.minimize` (on a statevector with analytic gradients, or with `EstimatorV2` on the Aer and IBM paths), recording the energy and parameters of every evaluation, and one row per optimiser step
 
 Each molecule produces a `VQEResult` wrapped in a `VQEDecoratedResult` with timing and metadata.
 
@@ -164,7 +164,7 @@ Spark transforms raw VQE results into **9 normalized feature tables**:
 
 A second Spark job (`quantum_ml_feature_processing`) joins five of these
 (`vqe_iterations`, `vqe_results`, `molecules`, `performance_metrics`,
-`ansatz_info`) into two ML-ready tables: `ml_iteration_features` (per-iteration feature vectors for
+`ansatz_info`) into two ML-ready tables: `ml_iteration_features` (per-evaluation feature vectors for
 convergence prediction) and `ml_run_summary` (per-run aggregates for energy
 estimation).
 

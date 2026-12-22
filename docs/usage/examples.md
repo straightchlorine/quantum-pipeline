@@ -16,7 +16,7 @@ quantum-pipeline \
     -f data/molecules.json \
     --molecule-index 0 \
     --basis sto3g \
-    --max-iterations 50 \
+    --max-steps 50 \
     --optimizer L-BFGS-B
 ```
 
@@ -46,7 +46,7 @@ The molecule data file is a JSON array. See the included [`data/molecules.json`]
 quantum-pipeline \
     -f data/molecules.json \
     --basis sto3g \
-    --max-iterations 100 \
+    --max-steps 100 \
     --optimizer L-BFGS-B \
     --ansatz-reps 2 \
     --report
@@ -103,7 +103,7 @@ Start the infrastructure stack first using Docker Compose. See the [`compose/`](
 quantum-pipeline \
     -f data/molecules.json \
     --basis sto3g \
-    --max-iterations 150 \
+    --max-steps 150 \
     --optimizer L-BFGS-B \
     --gpu \
     --simulation-method statevector \
@@ -127,7 +127,7 @@ After Redpanda Connect transfers data to Garage, Apache Airflow can trigger Spar
 
 ## Convergence-Based Optimization
 
-Use convergence-based stopping instead of a fixed iteration count, allowing the optimizer to run until the energy stabilizes.
+Use convergence-based stopping instead of a fixed step limit, allowing the optimiser to run until the energy stabilises.
 
 ```bash
 quantum-pipeline \
@@ -138,10 +138,11 @@ quantum-pipeline \
     --optimizer L-BFGS-B
 ```
 
-The optimizer runs until the energy change between consecutive iterations falls below the threshold,
-or until [`--max-evaluations`](configuration.md#-max-evaluations) (default 30000) is reached.
-The number of iterations depends on the molecule, basis set and optimizer;
-thesis H\(_2\) runs with L-BFGS-B took about 650 iterations.
+The optimiser runs until its own stopping test is met at the threshold, or until its
+[SciPy cap](optimizers.md#the-ten-optimisers) or
+[`--max-evaluations`](configuration.md#-max-evaluations) is reached; what the test measures depends on the
+optimiser, see [What the Flags Do](optimizers.md#what-the-flags-do). The number of evaluations depends on
+the molecule, basis set and optimiser; measured counts are in [Benchmarking](../scientific/benchmarking.md).
 
 ### Threshold guidelines
 
@@ -151,7 +152,7 @@ thesis H\(_2\) runs with L-BFGS-B took about 650 iterations.
 | `1e-6` | Standard (1 microHartree) | General runs |
 | `1e-8` | High precision (10 nanoHartree) | Publication-quality research |
 
-If `--convergence` is set, `--max-iterations` is ignored (with a warning if it was set to a non-default value); the threshold decides when the run stops, or [`--max-evaluations`](configuration.md#-max-evaluations) (default 30000) if it is reached first.
+With `--convergence` the step limit does not apply; see [`--convergence`](configuration.md#-convergence-and-threshold).
 
 For L-BFGS-B, the convergence threshold is passed as `ftol` and `gtol` in the options dict. For COBYLA and other optimizers, it is passed as the global `tol` parameter to `scipy.optimize.minimize`.
 
@@ -164,11 +165,14 @@ Save a simulation configuration for reproducibility and reload it later.
 Adding `--dump` saves the run configuration as a JSON file in `run_configs/`.
 The filename encodes the molecule file, basis, optimizer, backend, and date
 (for example `molecules-cc-pvdz-L-BFGS-B-local-20250615.json`).
-The run then continues as normal; `--dump` does not skip the simulation.
+The run then continues as normal; `--dump` does not skip the simulation. The example
+picks the first molecule (H2): in `cc-pvdz` the other molecules in `data/molecules.json`
+need far more qubits than a statevector simulation can hold (see [Basis Sets](../scientific/basis-sets.md)).
 
 ```bash
 quantum-pipeline \
     -f data/molecules.json \
+    --molecule-index 0 \
     --basis cc-pvdz \
     --convergence \
     --threshold 1e-6 \
@@ -197,7 +201,7 @@ Dump a config from an exact run (no `--shots`), or set `"shots": null` in the fi
 
 ## Programmatic Usage
 
-The pipeline can also be used as a Python library through the [`VQERunner`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/runners/vqe_runner.py) class. It accepts the same parameters as the CLI but as constructor arguments, and returns [`VQEDecoratedResult`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/structures/vqe_observation.py) objects containing the full simulation data, including per-iteration energy values.
+The pipeline can also be used as a Python library through the [`VQERunner`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/runners/vqe_runner.py) class. It accepts the same parameters as the CLI but as constructor arguments, and returns [`VQEDecoratedResult`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/structures/vqe_observation.py) objects containing the full simulation data, including the energy of every evaluation.
 
 Backend, Kafka producer, and security settings can be passed as [`BackendConfig`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/configs/module/backend.py), [`ProducerConfig`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/configs/module/producer.py), and [`SecurityConfig`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/configs/module/security.py) objects respectively.
 
@@ -229,7 +233,7 @@ Compare different ansatz types and initialization strategies to find the best co
 quantum-pipeline \
     -f data/molecules.json \
     --basis sto3g \
-    --max-iterations 100 \
+    --max-steps 100 \
     --optimizer L-BFGS-B \
     --ansatz RealAmplitudes \
     --init-strategy random \
@@ -240,7 +244,7 @@ quantum-pipeline \
 quantum-pipeline \
     -f data/molecules.json \
     --basis cc-pvdz \
-    --max-iterations 200 \
+    --max-steps 200 \
     --optimizer L-BFGS-B \
     --ansatz EfficientSU2 \
     --ansatz-reps 3 \
@@ -252,7 +256,7 @@ quantum-pipeline \
 quantum-pipeline \
     -f data/molecules.json \
     --basis sto3g \
-    --max-iterations 100 \
+    --max-steps 100 \
     --optimizer L-BFGS-B \
     --ansatz ExcitationPreserving \
     --ansatz-reps 3 \
@@ -285,7 +289,7 @@ the full comparison and the reasoning behind each choice.
 
 | Example | Use case | Key flags |
 |---------|----------|-----------|
-| [Simple H\(_2\)](#simple-h_2-simulation) | Installation test | `--basis sto3g --max-iterations 50` |
+| [Simple H\(_2\)](#simple-h_2-simulation) | Installation test | `--basis sto3g --max-steps 50` |
 | [Batch Processing](#multi-molecule-batch-processing) | Multi-molecule runs | `--report` |
 | [GPU Research](#gpu-accelerated-simulation) | High-accuracy GPU | `--gpu --basis cc-pvdz --init-strategy hf` |
 | [Data Pipeline](#full-data-pipeline-with-kafka) | Kafka streaming | `--kafka --servers kafka:9092` |

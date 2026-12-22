@@ -203,7 +203,9 @@ class TestPublishSchema:
         """Test that publishing while the registry is down fails cleanly."""
         from quantum_pipeline.utils.schema_registry import SchemaRecord
 
-        schema_registry.cache['test-schema'] = SchemaRecord(id=None, schema=json.dumps(sample_schema))
+        schema_registry.cache['test-schema'] = SchemaRecord(
+            id=None, schema=json.dumps(sample_schema)
+        )
 
         with patch.object(schema_registry, 'is_upstream_up', return_value=False):
             assert schema_registry.publish_schema('test-schema') is False
@@ -212,7 +214,9 @@ class TestPublishSchema:
         """Test a successful publish sets the schema id from the response."""
         from quantum_pipeline.utils.schema_registry import SchemaRecord
 
-        schema_registry.cache['test-schema'] = SchemaRecord(id=None, schema=json.dumps(sample_schema))
+        schema_registry.cache['test-schema'] = SchemaRecord(
+            id=None, schema=json.dumps(sample_schema)
+        )
 
         with (
             patch.object(schema_registry, 'is_upstream_up', return_value=True),
@@ -228,7 +232,9 @@ class TestPublishSchema:
         """Test that a non-2xx response from the registry fails cleanly."""
         from quantum_pipeline.utils.schema_registry import SchemaRecord
 
-        schema_registry.cache['test-schema'] = SchemaRecord(id=None, schema=json.dumps(sample_schema))
+        schema_registry.cache['test-schema'] = SchemaRecord(
+            id=None, schema=json.dumps(sample_schema)
+        )
 
         with (
             patch.object(schema_registry, 'is_upstream_up', return_value=True),

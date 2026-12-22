@@ -120,7 +120,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.cpu
-    command: ["--file", "data/molecules.json", "--molecule-index", "0", "--max-iterations", "5", "--kafka", "--sasl-ssl", "--sasl-mechanism", "PLAIN", "--sasl-plain-username", "${KAFKA_CLIENT_USER:-quantum}", "--sasl-plain-password", "${KAFKA_CLIENT_PASSWORD}", "--ssl-dir", "/usr/src/quantum_pipeline/secrets"]
+    command: ["--file", "data/molecules.json", "--molecule-index", "0", "--max-steps", "5", "--kafka", "--sasl-ssl", "--sasl-mechanism", "PLAIN", "--sasl-plain-username", "${KAFKA_CLIENT_USER:-quantum}", "--sasl-plain-password", "${KAFKA_CLIENT_PASSWORD}", "--ssl-dir", "/usr/src/quantum_pipeline/secrets"]
 
   quantum-pipeline-gpu:
     !!merge <<: *solver
@@ -128,7 +128,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.gpu
-    command: ["--file", "data/molecules.json", "--molecule-index", "0", "--max-iterations", "5", "--kafka", "--sasl-ssl", "--sasl-mechanism", "PLAIN", "--sasl-plain-username", "${KAFKA_CLIENT_USER:-quantum}", "--sasl-plain-password", "${KAFKA_CLIENT_PASSWORD}", "--ssl-dir", "/usr/src/quantum_pipeline/secrets", "--gpu"]
+    command: ["--file", "data/molecules.json", "--molecule-index", "0", "--max-steps", "5", "--kafka", "--sasl-ssl", "--sasl-mechanism", "PLAIN", "--sasl-plain-username", "${KAFKA_CLIENT_USER:-quantum}", "--sasl-plain-password", "${KAFKA_CLIENT_PASSWORD}", "--ssl-dir", "/usr/src/quantum_pipeline/secrets", "--gpu"]
     deploy:
       resources:
         reservations:

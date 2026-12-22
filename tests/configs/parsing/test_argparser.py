@@ -1,8 +1,11 @@
+import logging
 import os
 from unittest.mock import mock_open, patch
 
 import pytest
 
+from quantum_pipeline.cli import execute_simulation
+from quantum_pipeline.configs import settings
 from quantum_pipeline.configs.constants import GRADIENT_OPTIMIZERS
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.parsing.argparser import QuantumPipelineArgParser
@@ -351,7 +354,7 @@ def test_kafka_arguments(argparser):
     assert args.kafka is True
     assert args.servers == 'localhost'
     assert args.topic == 'quantum'
-    assert args.retries == '5'
+    assert args.retries == 5
     assert args.internal_retries == 3
     assert args.acks == 'all'
     assert args.timeout == 10
@@ -363,7 +366,7 @@ def test_vqe_parameters(argparser):
         [
             '--file',
             'molecule.json',
-            '--max-iterations',
+            '--max-steps',
             '100',
             '--threshold',
             '0.01',
@@ -371,64 +374,47 @@ def test_vqe_parameters(argparser):
             'COBYLA',
         ]
     )
-    assert args.max_iterations == 100
+    assert args.max_steps == 100
     assert args.threshold == 0.01
     assert args.optimizer == 'COBYLA'
 
 
-def test_max_iterations_default(argparser):
-    """Test that max_iterations uses default when not specified."""
+def test_max_steps_default(argparser):
+    """Absent means None: configs.budget applies DEFAULTS['max_steps'], not the parser."""
     args = argparser.parser.parse_args(['--file', 'molecule.json'])
-    assert args.max_iterations == 100  # Should use DEFAULTS['max_iterations']
+    assert args.max_steps is None
 
 
-def test_max_iterations_explicit(argparser):
-    """Test that max_iterations uses explicit value when provided."""
-    args = argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', '3'])
-    assert args.max_iterations == 3
+def test_max_iterations_alias_parses_without_default(argparser):
+    """The deprecated alias keeps its dest, has no default and does not set --max-steps."""
+    absent = argparser.parser.parse_args(['--file', 'molecule.json'])
+    assert absent.max_iterations is None
+
+    given = argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', '7'])
+    assert given.max_iterations == 7
+    assert given.max_steps is None
+
+
+@pytest.mark.parametrize('value', ['3', '42', '999999'])
+def test_max_steps_explicit(argparser, value):
+    """--max-steps parses to the int it was given."""
+    args = argparser.parser.parse_args(['--file', 'molecule.json', '--max-steps', value])
+    assert args.max_steps == int(value)
 
 
 class TestArgparserEdgeCases:
     """Test edge cases and input validation for argparser."""
 
-    def test_max_iterations_zero(self, argparser):
-        """Test max_iterations rejects zero."""
+    @pytest.mark.parametrize('value', ['0', '-5', 'invalid', '3.14'])
+    def test_max_steps_rejects_non_positive_and_non_integer(self, argparser, value):
         with pytest.raises(SystemExit):
-            argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', '0'])
-
-    def test_max_iterations_negative(self, argparser):
-        """Test max_iterations rejects negative values."""
-        with pytest.raises(SystemExit):
-            argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', '-5'])
-
-    def test_max_iterations_very_large(self, argparser):
-        """Test max_iterations with very large value."""
-        args = argparser.parser.parse_args(
-            ['--file', 'molecule.json', '--max-iterations', '999999']
-        )
-        assert args.max_iterations == 999999
-
-    def test_max_iterations_string_number(self, argparser):
-        """Test max_iterations with string that converts to int."""
-        args = argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', '42'])
-        assert args.max_iterations == 42
-        assert isinstance(args.max_iterations, int)
-
-    def test_max_iterations_invalid_string(self, argparser):
-        """Test max_iterations with invalid string."""
-        with pytest.raises(SystemExit):
-            argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', 'invalid'])
-
-    def test_max_iterations_float_string(self, argparser):
-        """Test max_iterations with float string."""
-        with pytest.raises(SystemExit):
-            argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', '3.14'])
+            argparser.parser.parse_args(['--file', 'molecule.json', '--max-steps', value])
 
     def test_max_evaluations_default(self, argparser):
         """--max-evaluations defaults to the value in DEFAULTS.
 
         It is the ceiling that bounds an --convergence run, which otherwise has no
-        evaluation budget at all (max_iterations is mutually exclusive with the
+        evaluation budget at all (max_steps is mutually exclusive with the
         convergence threshold).
         """
         args = argparser.parser.parse_args(['--file', 'molecule.json'])
@@ -444,7 +430,7 @@ class TestArgparserEdgeCases:
     def test_max_evaluations_combines_with_convergence(self, argparser):
         """The point of the flag: it is settable alongside --convergence.
 
-        --max-iterations is ignored when --convergence is given (cli.py nulls it), so
+        --max-steps is ignored when --convergence is given (cli.py nulls it), so
         without this flag an --convergence run has no evaluation ceiling.
         """
         args = argparser.parser.parse_args(
@@ -500,33 +486,32 @@ class TestArgparserEdgeCases:
         assert args_without_flag.convergence is False
 
     def test_multiple_flags_combination(self, argparser):
-        """Test various combinations of max_iterations and convergence flags."""
+        """Test various combinations of max_steps and convergence flags."""
         # Both specified
         args = argparser.parser.parse_args(
             [
                 '--file',
                 'molecule.json',
-                '--max-iterations',
+                '--max-steps',
                 '10',
                 '--convergence',
                 '--threshold',
                 '1e-6',
             ]
         )
-        assert args.max_iterations == 10
+        assert args.max_steps == 10
         assert args.convergence is True
         assert args.threshold == 1e-6
 
-        # Only max_iterations
-        args = argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', '5'])
-        assert args.max_iterations == 5
+        # Only max_steps
+        args = argparser.parser.parse_args(['--file', 'molecule.json', '--max-steps', '5'])
+        assert args.max_steps == 5
         assert args.convergence is False
 
         # Only convergence
         args = argparser.parser.parse_args(
             ['--file', 'molecule.json', '--convergence', '--threshold', '1e-8']
         )
-        assert args.max_iterations == 100  # Default value
         assert args.convergence is True
         assert args.threshold == 1e-8
 
@@ -562,7 +547,7 @@ class TestArgparserEdgeCases:
     def test_missing_required_file(self, argparser):
         """Test behavior when required file argument is missing."""
         with pytest.raises(SystemExit):
-            argparser.parser.parse_args(['--max-iterations', '10'])
+            argparser.parser.parse_args(['--max-steps', '10'])
 
     def test_empty_file_string(self, argparser):
         """Test behavior with empty file string."""
@@ -580,20 +565,18 @@ class TestArgparserEdgeCases:
         args = argparser.parser.parse_args(['--file', special_path])
         assert args.file == special_path
 
-    def test_max_iterations_boundary_values(self, argparser):
-        """Test max_iterations with boundary values."""
+    def test_max_steps_boundary_values(self, argparser):
+        """Test max_steps with boundary values."""
         # Test with 1 (minimum meaningful value)
-        args = argparser.parser.parse_args(['--file', 'molecule.json', '--max-iterations', '1'])
-        assert args.max_iterations == 1
+        args = argparser.parser.parse_args(['--file', 'molecule.json', '--max-steps', '1'])
+        assert args.max_steps == 1
 
         # Test with maximum int value
         import sys
 
         max_int = str(sys.maxsize)
-        args = argparser.parser.parse_args(
-            ['--file', 'molecule.json', '--max-iterations', max_int]
-        )
-        assert args.max_iterations == sys.maxsize
+        args = argparser.parser.parse_args(['--file', 'molecule.json', '--max-steps', max_int])
+        assert args.max_steps == sys.maxsize
 
     def test_threshold_boundary_values(self, argparser):
         """Test convergence threshold with boundary values."""
@@ -611,7 +594,8 @@ class TestArgparserEdgeCases:
         args = argparser.parser.parse_args(['--file', 'molecule.json'])
 
         # Check defaults from DEFAULTS dict
-        assert args.max_iterations == 100  # DEFAULTS['max_iterations']
+        assert args.max_iterations is None  # deprecated alias, no default
+        assert args.max_evaluations == DEFAULTS['max_evaluations']
         assert args.optimizer == 'L-BFGS-B'  # DEFAULTS['optimizer']
         assert args.convergence is False  # DEFAULTS['convergence_threshold_enable']
         assert args.threshold == 1e-6  # DEFAULTS['convergence_threshold']
@@ -697,6 +681,9 @@ def test_load_configuration(argparser):
     assert load_config['optimizer'] == 'COBYLA'
     assert load_config['ansatz_reps'] == 7
 
+    # the file holds the step limit the run uses; the raw dump-time args leave it absent (None)
+    assert load_config['max_steps'] == DEFAULTS['max_steps']
+    dump_config['max_steps'] = load_config['max_steps']
     dump_config['dump'], load_config['dump'] = None, None
     dump_config['load'], load_config['load'] = None, None
 
@@ -866,12 +853,12 @@ class TestPerformanceMonitoringArguments:
         assert args.performance_pushgateway == 'http://monit:9091'
         assert args.performance_export_format == 'both'
 
-    def test_performance_interval_zero(self, argparser):
-        """Test performance interval with zero value."""
-        args = argparser.parser.parse_args(
-            ['--file', 'molecule.json', '--performance-interval', '0']
-        )
-        assert args.performance_interval == 0
+    def test_performance_interval_zero(self, argparser, capsys):
+        """The interval is a positive integer: zero is refused, naming the flag."""
+        with pytest.raises(SystemExit) as excinfo:
+            argparser.parser.parse_args(['--file', 'molecule.json', '--performance-interval', '0'])
+        assert excinfo.value.code == 2
+        assert 'argument --performance-interval:' in capsys.readouterr().err
 
     def test_performance_interval_large_value(self, argparser):
         """Test performance interval with large value."""
@@ -934,10 +921,12 @@ class TestSeedArgument:
         with pytest.raises(SystemExit):
             argparser.parser.parse_args(['--file', 'molecule.json', '--seed', 'abc'])
 
-    def test_seed_negative(self, argparser):
-        """Test that negative seed values are accepted."""
-        args = argparser.parser.parse_args(['--file', 'molecule.json', '--seed', '-1'])
-        assert args.seed == -1
+    def test_seed_negative_is_refused_naming_the_flag(self, argparser, capsys):
+        """numpy rejects a negative seed deep inside the run; the flag must refuse it first."""
+        with pytest.raises(SystemExit) as excinfo:
+            argparser.parser.parse_args(['--file', 'molecule.json', '--seed', '-1'])
+        assert excinfo.value.code == 2
+        assert 'argument --seed: -1 is not a non-negative integer' in capsys.readouterr().err
 
 
 class TestNoAnalyticArgument:
@@ -952,3 +941,138 @@ class TestNoAnalyticArgument:
         """Test that --no-analytic is a store_true flag."""
         args = argparser.parser.parse_args(['--file', 'molecule.json', '--no-analytic'])
         assert args.no_analytic is True
+
+
+def _validated(argparser, monkeypatch, *flags):
+    """parse_args() the way the CLI does: argv, then the cross-flag checks."""
+    monkeypatch.setattr('sys.argv', ['quantum-pipeline', '--file', 'molecule.json', *flags])
+    return argparser.parse_args()
+
+
+class TestKafkaNumericOptions:
+    """The retry and timeout flags reach the producer as numbers, not strings."""
+
+    def test_explicit_values_are_ints(self, argparser):
+        args = argparser.parser.parse_args(
+            [
+                '--file',
+                'molecule.json',
+                '--retries',
+                '5',
+                '--retry-delay',
+                '4',
+                '--internal-retries',
+                '2',
+                '--timeout',
+                '7',
+            ]
+        )
+        assert (args.retries, args.retry_delay) == (5, 4)
+        assert (args.internal_retries, args.timeout) == (2, 7)
+
+    def test_defaults_are_ints(self, argparser):
+        args = argparser.parser.parse_args(['--file', 'molecule.json'])
+        assert (args.retries, args.retry_delay) == (3, 2)
+        assert isinstance(args.retries, int)
+        assert isinstance(args.retry_delay, int)
+
+    def test_zero_delay_and_zero_internal_retries_are_valid(self, argparser):
+        args = argparser.parser.parse_args(
+            ['--file', 'molecule.json', '--retry-delay', '0', '--internal-retries', '0']
+        )
+        assert (args.retry_delay, args.internal_retries) == (0, 0)
+
+    @pytest.mark.parametrize(
+        ('flag', 'value'),
+        [
+            ('--retries', '0'),
+            ('--retries', '-1'),
+            ('--retries', 'many'),
+            ('--retry-delay', '-1'),
+            ('--retry-delay', '1.5'),
+            ('--internal-retries', '-1'),
+            ('--timeout', '0'),
+            ('--timeout', '-3'),
+            ('--min-qubits', '0'),
+            ('--performance-interval', '0'),
+        ],
+    )
+    def test_bad_values_are_refused_naming_the_flag(self, argparser, capsys, flag, value):
+        with pytest.raises(SystemExit) as excinfo:
+            argparser.parser.parse_args(['--file', 'molecule.json', flag, value])
+        assert excinfo.value.code == 2
+        assert f'argument {flag}:' in capsys.readouterr().err
+
+    def test_option_without_kafka_is_refused(self, argparser, monkeypatch, capsys):
+        with pytest.raises(SystemExit) as excinfo:
+            _validated(argparser, monkeypatch, '--retries', '5')
+        assert excinfo.value.code == 2
+        assert '--kafka must be set' in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        'flags',
+        [
+            ['--retries', '3'],
+            ['--retry-delay', '2'],
+            ['--internal-retries', '0'],
+            ['--timeout', '10'],
+        ],
+    )
+    def test_default_valued_option_without_kafka_is_not_refused(
+        self, argparser, monkeypatch, flags
+    ):
+        """An explicit value equal to the default changes nothing, so it is not 'set'."""
+        _validated(argparser, monkeypatch, *flags)
+
+    def test_options_with_kafka_are_accepted(self, argparser, monkeypatch):
+        args = _validated(
+            argparser, monkeypatch, '--kafka', '--retries', '5', '--retry-delay', '1'
+        )
+        assert (args.retries, args.retry_delay) == (5, 1)
+
+
+class TestMoleculeIndexArgument:
+    def test_explicit_value_is_an_int(self, argparser):
+        args = argparser.parser.parse_args(['--file', 'molecule.json', '--molecule-index', '2'])
+        assert args.molecule_index == 2
+
+    def test_negative_value_is_refused_naming_the_flag(self, argparser, capsys):
+        with pytest.raises(SystemExit) as excinfo:
+            argparser.parser.parse_args(['--file', 'molecule.json', '--molecule-index', '-1'])
+        assert excinfo.value.code == 2
+        err = capsys.readouterr().err
+        assert 'argument --molecule-index: -1 is not a non-negative integer' in err
+
+
+class TestLogLevelFlag:
+    def test_flag_reaches_loggers_made_at_import_time(self, argparser, monkeypatch):
+        """The CLI and parser loggers exist before --log-level is parsed."""
+        _validated(argparser, monkeypatch, '--log-level', 'ERROR')
+
+        assert settings.LOG_LEVEL == logging.ERROR
+        assert logging.getLogger('QuantumPipeline').level == logging.ERROR
+        assert argparser.logger.level == logging.ERROR
+
+    def test_deprecation_warning_follows_the_level(self, argparser, monkeypatch, caplog):
+        kwargs = {
+            'file': 'molecules.json',
+            'basis': 'sto3g',
+            'max_steps': None,
+            'max_iterations': 5,
+            'convergence': False,
+            'optimizer': 'COBYLA',
+            'ansatz_reps': 1,
+            'report': False,
+            'kafka': False,
+            'backend_config': None,
+        }
+
+        def run_at(level):
+            _validated(argparser, monkeypatch, '--log-level', level)
+            caplog.clear()
+            with patch('quantum_pipeline.cli.VQERunner'), caplog.at_level(logging.DEBUG):
+                execute_simulation(**kwargs)
+            return caplog.text
+
+        assert '--max-iterations is deprecated' in run_at('WARNING')
+        assert '--max-iterations is deprecated' not in run_at('ERROR')

@@ -22,8 +22,8 @@ The classification target is the `converged` column. On real data it is scipy's
 the optimizer met its own stopping criterion, not that the energy is right.
 
 A run that stalls far above the ground state can still be labelled converged.
-The one case that forces the label to 0 is the pipeline's own evaluation cap
-aborting a run (`VQESolver._make_truncated_result` sets `success=False`), so a 0
+The one case that forces the label to 0 is the pipeline itself ending a run, by its
+evaluation cap or a step callback (`VQESolver._build_result` sets `success=False`), so a 0
 mixes "the optimizer never met its criterion" with "the pipeline stopped it".
 
 On synthetic data (`convergence/synthetic.py`) the label is chosen first and the curve is
@@ -289,7 +289,10 @@ class ConvergencePredictor:
             # --
             # The builder carries `converged` through only when df_traj has it, and a run
             # still in flight has no outcome yet.
-            if 'converged' not in df_feat.columns or df_feat['converged'].isnull().all():
+            if (
+                'converged' not in df_feat.columns
+                or df_feat['converged'].isnull().to_numpy().all()
+            ):
                 logger.warning('No target column (converged) at K=%d - skipping', k)
                 continue
 
@@ -352,7 +355,7 @@ class ConvergencePredictor:
             # NaN throughout (energy_delta_k1: step 1 has no predecessor) is filled with 0
             # instead of dropped (keep_empty_features=True in the imputer, see
             # `preprocessing.build_preprocessor`), so the column stays and carries no signal.
-            X = df_feat[all_features]
+            X = df_feat.loc[:, all_features]
 
             # lomo_folds yields (held-out molecule, train rows, test rows) per molecule,
             # as row positions, so X.iloc and y[...] stay aligned with df_feat. It skips

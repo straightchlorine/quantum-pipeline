@@ -51,8 +51,8 @@ def generate_synthetic_trajectories(
 
     This says nothing about the energy being right; a run stuck on a barren
     plateau reports success too. The one exception is that the solver forces it
-    False when the pipeline's own evaluation cap aborts the run
-    (`VQESolver._make_truncated_result`).
+    False when the pipeline itself ends the run, by its evaluation cap or a step
+    callback (`VQESolver._build_result`).
 
     The tie above is an artefact of how these rows are made, not something to
     expect in real data.

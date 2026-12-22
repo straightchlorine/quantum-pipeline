@@ -1,13 +1,30 @@
 """Shared fixtures for config dataclasses and monitoring state."""
 
+import logging
 import tempfile
 from pathlib import Path
 
 import pytest
 
+from quantum_pipeline.configs import settings
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
 from quantum_pipeline.configs.module.security import SecurityConfig
+from quantum_pipeline.utils import logger as qp_logger
+
+
+@pytest.fixture(autouse=True)
+def restore_log_levels():
+    """--log-level sets every package logger; undo it so one test does not mute the next."""
+    level = settings.LOG_LEVEL
+    package = logging.getLogger('quantum_pipeline')
+    package_level = package.level
+    saved = {name: logging.getLogger(name).level for name in qp_logger._logger_names}
+    yield
+    settings.LOG_LEVEL = level
+    package.setLevel(package_level)
+    for name in list(qp_logger._logger_names):
+        logging.getLogger(name).setLevel(saved.get(name, logging.NOTSET))
 
 
 @pytest.fixture

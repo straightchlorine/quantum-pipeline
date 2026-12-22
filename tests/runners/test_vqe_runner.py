@@ -3,14 +3,35 @@ from unittest.mock import ANY, MagicMock, Mock, patch
 
 import pytest
 from kafka.errors import KafkaError
+from pyscf import lib
 
+from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
 from quantum_pipeline.configs.module.security import SecurityConfig
 from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError
 from quantum_pipeline.stream.kafka_interface import KafkaProducerError
-from quantum_pipeline.structures.vqe_observation import VQEDecoratedResult
+from quantum_pipeline.structures.vqe_observation import STOP_REASON_MAX_STEPS, VQEDecoratedResult
+
+
+def _mock_result(iteration_list=None, optimal_parameters=None):
+    """The VQEResult stand-in every runner test feeds to the mocked solver."""
+    result = Mock()
+    result.minimum = -1.0
+    result.total_energy = -1.0
+    result.iteration_list = [0.5, 0.0, -0.5, -1.0] if iteration_list is None else iteration_list
+    result.step_list = [0.5, 0.0, -0.5]
+    result.budget_hit = False
+    result.optimal_parameters = (
+        [0.1, 0.2, 0.3] if optimal_parameters is None else optimal_parameters
+    )
+    result.initial_data = Mock()
+    result.initial_data.optimizer = 'COBYLA'
+    result.initial_data.ansatz_reps = 3
+    result.initial_data.hamiltonian = Mock()
+    result.initial_data.ansatz = Mock()
+    return result
 
 
 class TestVQERunner:
@@ -40,16 +61,7 @@ class TestVQERunner:
             mock_problem.reference_energy = -1.117
             mock_driver.return_value.run.return_value = mock_problem
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -125,12 +137,124 @@ class TestVQERunner:
         runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
         assert runner.filepath == '/path/to/molecules.xyz'
         assert runner.basis_set == 'sto3g'
-        assert runner.max_iterations == 100  # Default value
+        assert runner.max_steps == DEFAULTS['max_steps']  # Default value
+        assert runner.max_evaluations is None
         assert runner.kafka is False
         assert runner.report is False
         assert runner.run_results == []
         assert runner.backend_config is not None
         assert runner.molecule_index is None
+
+    @pytest.mark.parametrize(
+        'overrides, message',
+        [
+            ({'optimizer': 'NOT-AN-OPTIMIZER'}, 'NOT-AN-OPTIMIZER'),
+            ({'max_steps': 10, 'convergence_threshold': 1e-6}, 'mutually exclusive'),
+        ],
+    )
+    def test_invalid_optimizer_config_fails_before_the_molecule_loop(self, overrides, message):
+        """A config error is raised by the constructor as InvalidSolverConfigError, so it exits
+        as a usage error instead of failing every molecule inside the loop."""
+        with (
+            patch.object(VQERunner, 'load_molecules') as mock_load,
+            pytest.raises(InvalidSolverConfigError, match=message),
+        ):
+            VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g', **overrides)
+        mock_load.assert_not_called()
+
+    def test_the_deprecated_alias_still_sets_the_step_budget(self):
+        """``max_iterations`` is the documented entry point's old name; it stays an alias."""
+        runner = VQERunner(filepath='/path/to/molecules.xyz', max_iterations=7)
+
+        assert runner.max_steps == 7
+        assert runner.max_iterations == 7
+
+    def test_alias_and_max_steps_together_are_rejected(self):
+        with pytest.raises(InvalidSolverConfigError, match='deprecated alias'):
+            VQERunner(filepath='/path/to/molecules.xyz', max_steps=5, max_iterations=7)
+
+    def test_convergence_mode_leaves_the_step_budget_unset(self):
+        """The default applies only outside convergence mode: the pair is mutually exclusive,
+        so applying it here would make convergence mode unusable from the API."""
+        runner = VQERunner(filepath='/path/to/molecules.xyz', convergence_threshold=1e-6)
+
+        assert runner.max_steps is None
+
+    def test_a_bare_runner_takes_the_project_step_default(self):
+        runner = VQERunner(filepath='/path/to/molecules.xyz')
+
+        assert runner.max_steps == DEFAULTS['max_steps']
+
+    @pytest.mark.parametrize(
+        'overrides, message',
+        [
+            ({'max_steps': 0}, 'at least 1'),
+            ({'max_steps': -5}, 'at least 1'),
+            ({'max_steps': 'abc'}, 'must be an int'),
+            ({'max_steps': 2.5}, 'must be an int'),
+            ({'max_steps': True}, 'must be an int'),
+            ({'max_evaluations': 0}, 'at least 1'),
+        ],
+    )
+    def test_budgets_from_a_config_file_or_the_api_are_validated(self, overrides, message):
+        """--load and the Python API skip the CLI's positive_int, so the runner checks here:
+        max_evaluations=0 used to reach the solver and crash its best-step lookup."""
+        with pytest.raises(InvalidSolverConfigError, match=message):
+            VQERunner(filepath='/path/to/molecules.xyz', **overrides)
+
+    def test_metrics_and_context_expose_steps_and_stop_state(self):
+        """Prometheus metrics carry steps, nfev, nit, budget_hit as numbers and stop_reason."""
+        runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
+        result = Mock(
+            total_energy=-1.0,
+            iteration_list=[0.5, 0.0, -1.0],
+            step_list=[0.5, 0.0, -1.0],
+            optimal_parameters=[0.1],
+            nfev=3,
+            nit=2,
+            budget_hit=True,
+            stop_reason=STOP_REASON_MAX_STEPS,
+        )
+        run = Mock(result=result, hamiltonian_time=0.1, mapping_time=0.1, vqe_time=0.1)
+        metrics = runner._build_metrics_data(0, 'H2', run, 0.3, {})
+        assert metrics['iterations_count'] == 3
+        assert metrics['steps_count'] == 2  # row 0 is x0, not a step
+        assert metrics['nfev'] == 3
+        assert metrics['nit'] == 2
+        assert metrics['budget_hit'] == 1
+        assert metrics['stop_reason'] == STOP_REASON_MAX_STEPS
+
+    def test_budgets_are_keyword_only(self):
+        """A positional third argument used to mean evaluations; it must fail, not mean steps."""
+        with pytest.raises(TypeError):
+            VQERunner('/path/to/molecules.xyz', 'sto3g', 100)  # type: ignore[misc]
+
+    def test_report_metrics_carry_the_stop_state_and_the_minimum_evaluation(self):
+        runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
+        runner.report_gen = MagicMock()
+        vqe_result = Mock(
+            minimum=-1.0,
+            iteration_list=[0.5, -1.0],
+            step_list=[0.5, -1.0],
+            nfev=2,
+            nit=1,
+            stop_reason=STOP_REASON_MAX_STEPS,
+            optimizer_message='scipy words',
+            budget_hit=True,
+            minimum_evaluation=2,
+        )
+        vqe_result.initial_data = Mock(optimizer='COBYLA', ansatz_reps=1)
+        runner.run_results = [Mock(vqe_result=vqe_result, basis_set='sto3g', molecule=Mock())]
+
+        with patch('quantum_pipeline.runners.vqe_runner.AnsatzViewer'):
+            runner.generate_report()
+
+        metrics = runner.report_gen.add_metrics.call_args.args[0]
+        assert metrics['Stop reason'] == STOP_REASON_MAX_STEPS
+        assert metrics['Optimizer message'] == 'scipy words'
+        assert metrics['Minimum from evaluation'] == 2
+        assert metrics['nfev'] == 2
+        assert metrics['nit'] == 1
 
     def test_initialization_with_molecule_index(self):
         """Test VQERunner initialization with molecule_index parameter."""
@@ -233,6 +357,37 @@ class TestVQERunner:
             assert hf_data.num_spatial_orbitals == 2
             assert hf_data.reference_energy == -1.117
 
+    def test_provide_hamiltonian_runs_pyscf_on_one_thread_and_restores_the_count(self):
+        """Threaded PySCF sums in a timing-dependent order; the simulation keeps its threads."""
+        seen = []
+
+        def run_driver():
+            seen.append(lib.num_threads())
+            problem = Mock()
+            problem.second_q_ops.return_value = [Mock()]
+            problem.num_particles = (1, 1)
+            problem.num_spatial_orbitals = 2
+            problem.reference_energy = -1.117
+            return problem
+
+        before = lib.num_threads()
+        with patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver:
+            mock_driver.return_value.run.side_effect = run_driver
+            VQERunner(filepath='dummy.xyz', basis_set='sto3g').provide_hamiltonian(Mock())
+
+        assert seen == [1]
+        assert lib.num_threads() == before
+
+    def test_provide_hamiltonian_restores_the_thread_count_when_pyscf_fails(self):
+        before = lib.num_threads()
+        with patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver:
+            mock_driver.return_value.run.side_effect = RuntimeError('scf failed')
+            runner = VQERunner(filepath='dummy.xyz', basis_set='sto3g')
+            with pytest.raises(RuntimeError, match='scf failed'):
+                runner.provide_hamiltonian(Mock())
+
+        assert lib.num_threads() == before
+
     def test_run_method(self, single_molecule_file):
         """Test the full VQE run method with a real file."""
         with (
@@ -258,16 +413,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -318,16 +464,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -372,16 +509,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -402,8 +530,12 @@ class TestVQERunner:
             assert runner.run_results[0].molecule_id == 1
             assert runner.molecule_names == ['H2', 'H2O']
 
-    def test_run_with_molecule_index_out_of_range(self, single_molecule_file):
-        """Test run() raises IndexError when molecule_index is out of range."""
+    @pytest.mark.parametrize('index', [5, -1])
+    def test_run_with_molecule_index_out_of_range(self, single_molecule_file, index):
+        """run() refuses an index outside the file with a config error naming the flag and range.
+
+        The CLI turns InvalidSolverConfigError into a usage error; a negative index must not wrap.
+        """
         with (
             patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
             patch('quantum_pipeline.runners.vqe_runner.load_molecule_names') as mock_names,
@@ -417,11 +549,15 @@ class TestVQERunner:
             runner = VQERunner(
                 filepath=str(single_molecule_file),
                 basis_set='sto3g',
-                molecule_index=5,
+                molecule_index=index,
             )
 
-            with pytest.raises(IndexError, match='molecule-index 5 out of range'):
+            with pytest.raises(InvalidSolverConfigError) as excinfo:
                 runner.run()
+
+        assert str(excinfo.value) == (
+            f'--molecule-index {index} is out of range for {single_molecule_file} (valid: 0 to 0)'
+        )
 
     def test_molecule_index_keeps_the_file_index_as_molecule_id(self, multiple_molecules_file):
         """--molecule-index runs one molecule, but molecule_id must stay that molecule's
@@ -452,16 +588,7 @@ class TestVQERunner:
             mock_driver.return_value.run.return_value = mock_problem
             mock_mapper.return_value.map.return_value = Mock()
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0]
-            mock_result.optimal_parameters = [0.1]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result(iteration_list=[0.5, 0.0], optimal_parameters=[0.1])
             mock_solver.return_value.solve.return_value = mock_result
 
             timer_ctx = MagicMock()
@@ -531,16 +658,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -584,16 +702,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -640,16 +749,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -728,16 +828,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -781,16 +872,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.side_effect = [
                 RuntimeError('SCF did not converge'),
                 mock_result,
@@ -884,6 +966,8 @@ class TestVQERunner:
                 minimum=-1.0,
                 total_energy=-1.0,
                 iteration_list=[0.5, -1.0],
+                step_list=[0.5, -1.0],
+                budget_hit=False,
                 optimal_parameters=[0.1],
             )
             mock_result.initial_data.optimizer = 'COBYLA'
@@ -931,16 +1015,7 @@ class TestVQERunner:
             mock_qubit_op = Mock()
             mock_mapper.return_value.map.return_value = mock_qubit_op
 
-            mock_result = Mock()
-            mock_result.minimum = -1.0
-            mock_result.total_energy = -1.0
-            mock_result.iteration_list = [0.5, 0.0, -0.5, -1.0]
-            mock_result.optimal_parameters = [0.1, 0.2, 0.3]
-            mock_result.initial_data = Mock()
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_result.initial_data.hamiltonian = Mock()
-            mock_result.initial_data.ansatz = Mock()
+            mock_result = _mock_result()
             mock_solver.return_value.solve.return_value = mock_result
 
             mock_timer_context = MagicMock()
@@ -949,14 +1024,17 @@ class TestVQERunner:
             mock_timer.return_value = mock_timer_context
 
             runner = VQERunner(
-                filepath=str(single_molecule_file), basis_set='sto3g', convergence_threshold=1e-6
+                filepath=str(single_molecule_file),
+                basis_set='sto3g',
+                max_steps=None,
+                convergence_threshold=1e-6,
             )
             runner.run()
 
             mock_solver.assert_called_once_with(
                 qubit_op=mock_qubit_op,
                 backend_config=runner.backend_config,
-                max_iterations=100,
+                max_steps=None,
                 optimization_level=3,
                 optimizer='COBYLA',
                 ansatz_reps=3,

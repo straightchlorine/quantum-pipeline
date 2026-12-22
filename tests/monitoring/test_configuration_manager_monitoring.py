@@ -81,9 +81,12 @@ class TestConfigurationManagerMonitoringInit:
         import sys
 
         sys.argv = [
-                'test', '--file', 'data/molecules.thesis.simple.json',
-                '--simulation-method', 'statevector',
-            ]
+            'test',
+            '--file',
+            'data/molecules.thesis.simple.json',
+            '--simulation-method',
+            'statevector',
+        ]
 
         parser = QuantumPipelineArgParser()
         args = parser.parse_args()
@@ -173,8 +176,11 @@ class TestConfigurationManagerMonitoringInit:
         import sys
 
         sys.argv = [
-            'test', '--file', 'data/molecules.thesis.simple.json',
-            '--simulation-method', 'statevector',
+            'test',
+            '--file',
+            'data/molecules.thesis.simple.json',
+            '--simulation-method',
+            'statevector',
         ]
 
         parser = QuantumPipelineArgParser()

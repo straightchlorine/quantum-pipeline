@@ -33,6 +33,10 @@ VQE_METRIC_NAMES = (
     'vqe_time',
     'minimum_energy',
     'iterations_count',
+    'steps_count',
+    'nfev',
+    'nit',
+    'budget_hit',
     'optimal_parameters_count',
     'reference_energy',
     'energy_error_hartree',
@@ -47,6 +51,7 @@ VQE_LABEL_NAMES = (
     'basis_set',
     'optimizer',
     'backend_type',
+    'stop_reason',
 )
 
 # (exposition name, snapshot section, key within that section)

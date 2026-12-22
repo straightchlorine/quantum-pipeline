@@ -87,7 +87,8 @@ followed the starting point, not the hardware.
 ## Evaluations and Steps
 
 Every evaluation count is an exact multiple of 121 (parameters + 1), which gives
-the step counts above. On the analytic path a step would cost 1 evaluation.
+the step counts above. The analytic path counts differently; see
+[Two Ways to Get a Gradient](analytic-gradient.md#two-ways-to-get-a-gradient).
 During development a 20-qubit run on that path passed 11 GiB of memory and was
 killed; the rerun did not repeat it (see
 [The 16-Qubit Limit](analytic-gradient.md#the-16-qubit-limit)).

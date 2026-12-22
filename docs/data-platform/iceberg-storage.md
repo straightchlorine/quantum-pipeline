@@ -177,10 +177,10 @@ Partitioning is set for expected query patterns:
 | `vqe_results` | `processing_date`, `basis_set`, `backend` | Query by date, basis set, and backend |
 | `initial_parameters` | `processing_date`, `basis_set` | Parameter analysis by date and basis set |
 | `optimal_parameters` | `processing_date`, `basis_set` | Optimized parameter lookup |
-| `vqe_iterations` | `processing_date`, `basis_set`, `backend` | Iteration analysis with backend filtering |
-| `iteration_parameters` | `processing_date`, `basis_set` | Per-iteration parameter tracking |
+| `vqe_iterations` | `processing_date`, `basis_set`, `backend` | Evaluation analysis with backend filtering |
+| `iteration_parameters` | `processing_date`, `basis_set` | Per-evaluation parameter tracking |
 | `hamiltonian_terms` | `processing_date`, `basis_set`, `backend` | Hamiltonian structure analysis |
-| `ml_iteration_features` | `processing_date` | Per-iteration ML features, loaded by date |
+| `ml_iteration_features` | `processing_date` | Per-evaluation ML features, loaded by date |
 | `ml_run_summary` | `processing_date`, `basis_set` | Per-run ML features, filtered by basis set |
 
 Iceberg uses partition metadata to skip irrelevant data files at query time,

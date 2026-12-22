@@ -46,7 +46,7 @@ jobs:
 
       - name: Smoke-test the image
         run: >-
-          docker run --rm --user 1000:1000 quantum-pipeline:pr-cpu --file data/molecules.json --molecule-index 0 --max-iterations 2 #magic___^_^___line
+          docker run --rm --user 1000:1000 quantum-pipeline:pr-cpu --file data/molecules.json --molecule-index 0 --max-steps 2 #magic___^_^___line
       # Report only; the weekly scan of the published images
       # TODO: make it enforce
       - name: Scan image

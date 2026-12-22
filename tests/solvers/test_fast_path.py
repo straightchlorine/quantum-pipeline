@@ -26,6 +26,7 @@ from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.solvers.optimizer_config import OptimizerConfigFactory
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError, VQESolver
+from quantum_pipeline.structures.vqe_observation import STOP_REASON_MAX_EVALUATIONS
 
 # One SCF for the whole module. Nothing downstream mutates what it returns: the qubit operator
 # and the HF data are read-only inputs, so module scope cannot leak state between tests.
@@ -84,12 +85,13 @@ def backend_config():
 
 def _fast_solver(qubit_op, backend_config, **overrides):
     # Fast-path defaults, the inverse of the Aer-path test helper _make_solver (COBYLA, shots=64,
-    # max_iterations=3). Duplicated on purpose: importing a private helper across test modules
+    # max_steps=3). Duplicated on purpose: importing a private helper across test modules
     # would couple two files that are otherwise independent.
     defaults = {
         'qubit_op': qubit_op,
         'backend_config': backend_config,
-        'max_iterations': 300,
+        'max_steps': 300,
+        'max_evaluations': 30000,
         'optimizer': 'L-BFGS-B',
         'ansatz_reps': 3,
         'default_shots': None,
@@ -149,7 +151,7 @@ def test_analytic_gradient_matches_finite_differences(h2_cell, backend_config):
 
 def test_h2_sto3g_reaches_fci_total_energy(h2_fast_result):
     """H2/sto-3g at the shipped 0.7414 Angstrom geometry, EfficientSU2 reps=3, seed=4, L-BFGS-B,
-    max_iterations=300: electronic -1.8510242 Ha and total -1.1372702 Ha to 1e-6, nfev <= 150. Asserts
+    max_steps=300: electronic -1.8510242 Ha and total -1.1372702 Ha to 1e-6, nfev <= 150. Asserts
     result.nuclear_repulsion_energy == pytest.approx(0.7137539936876182) before the total, so a missing
     hf_data fails on the offset rather than on the sum. Seed 4 is the cheapest seed that escapes the HF trap
     (Appendix A seed scan); the bound is an inequality because step counts are host-specific while the
@@ -189,32 +191,27 @@ def test_fast_path_labels_initial_data(h2_cell, h2_fast_result):
     assert data.hamiltonian == h2_cell.qubit_op.to_list()
 
 
-def test_fast_path_stops_at_max_iterations(h2_cell, backend_config):
-    """max_iterations=5 stops the analytic path after exactly 5 objective calls. The partial
-    result is kept: success is False, nit and nfev are unknown, and the minimum is the best row."""
-    solver = _fast_solver(h2_cell.qubit_op, backend_config, max_iterations=5)
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        pytest.param({}, id='step-budget'),
+        pytest.param({'max_steps': None, 'convergence_threshold': 1e-12}, id='convergence'),
+    ],
+)
+def test_fast_path_stops_at_max_evaluations(overrides, h2_cell, backend_config):
+    """max_evaluations=5 stops the analytic path after exactly 5 objective calls, with or
+    without a step budget (under --convergence it is the only bound). The partial result is
+    kept: success is False, nfev and the stop reason are set, and the minimum is the best row."""
+    solver = _fast_solver(h2_cell.qubit_op, backend_config, max_evaluations=5, **overrides)
     result = solver.via_statevector()
 
     assert len(result.iteration_list) == 5
     assert result.success is False
-    assert result.nit is None and result.nfev is None
+    assert result.nfev == 5
+    assert result.nit is not None
+    assert result.stop_reason == STOP_REASON_MAX_EVALUATIONS
+    assert result.budget_hit is True
     assert float(result.minimum) == min(float(row.result) for row in result.iteration_list)
-
-
-def test_fast_path_stops_at_max_evaluations_under_convergence(h2_cell, backend_config):
-    """--convergence leaves max_iterations None, so max_evaluations is the only bound. One
-    analytic objective call is one evaluation and one row, so the run stops after exactly 5."""
-    solver = _fast_solver(
-        h2_cell.qubit_op,
-        backend_config,
-        max_iterations=None,
-        convergence_threshold=1e-12,
-        max_evaluations=5,
-    )
-    result = solver.via_statevector()
-
-    assert len(result.iteration_list) == 5
-    assert result.success is False
 
 
 @pytest.mark.parametrize(
@@ -353,7 +350,7 @@ def test_sampled_shots_with_gradient_optimizer_raises(backend_config):
     in GRADIENT_OPTIMIZERS when default_shots is not None, and does not raise for COBYLA. The
     exception is asserted to be a ValueError subclass, because the CLI contract is a ValueError.
     The COBYLA leg patches via_aer and get_backend; it asserts no raise and one via_aer call.
-    Pins the defect measured today at seed 42, max_iterations=50: nit=0, nfev=33, success=True,
+    Pins the defect measured today at seed 42, max_steps=50: nit=0, nfev=33, success=True,
     minimum=-0.9156149 (Appendix A)."""
     assert issubclass(InvalidSolverConfigError, ValueError)
 
