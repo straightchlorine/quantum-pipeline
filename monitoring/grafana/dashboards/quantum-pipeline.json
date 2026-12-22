@@ -257,9 +257,9 @@
               "refId": "A"
             }
           ],
-          "title": "Iterations per Second",
+          "title": "Evaluations per Second",
           "type": "timeseries",
-          "description": "VQE optimizer iterations completed per second. Depends on qubit count, backend (CPU/GPU), and optimizer type. Useful for comparing hardware lanes."
+          "description": "Objective (energy) evaluations completed per second. Depends on qubit count, backend (CPU/GPU), and optimiser type. Useful for comparing hardware lanes."
         },
         {
           "datasource": {
@@ -548,9 +548,9 @@
               "refId": "A"
             }
           ],
-          "title": "Time per Iteration",
+          "title": "Time per Evaluation",
           "type": "timeseries",
-          "description": "Average time per optimizer iteration. Scales with qubit count due to larger statevector simulation. Compare across backends to measure GPU speedup."
+          "description": "Average time per objective (energy) evaluation. Scales with qubit count due to larger statevector simulation. Compare across backends to measure GPU speedup."
         },
         {
           "datasource": {
@@ -644,9 +644,105 @@
               "refId": "A"
             }
           ],
-          "title": "Iteration Count",
+          "title": "Evaluation Count",
           "type": "timeseries",
-          "description": "Total optimizer iterations before convergence or max limit. Random init typically needs more iterations than HF init. L-BFGS-B uses extra evaluations for gradient computation."
+          "description": "Objective (energy) calls per run, from qp_vqe_iterations_count. A gradient-based optimiser spends several per step, and num_parameters + 1 without an analytic gradient."
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "eewnvr188581sa"
+          },
+          "fieldConfig": {
+            "defaults": {
+              "color": {
+                "mode": "palette-classic"
+              },
+              "custom": {
+                "axisBorderShow": false,
+                "axisCenteredZero": false,
+                "axisColorMode": "text",
+                "axisLabel": "",
+                "axisPlacement": "auto",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "drawStyle": "line",
+                "fillOpacity": 0,
+                "gradientMode": "none",
+                "hideFrom": {
+                  "legend": false,
+                  "tooltip": false,
+                  "viz": false
+                },
+                "insertNulls": false,
+                "lineInterpolation": "linear",
+                "lineWidth": 1,
+                "pointSize": 5,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "showPoints": "auto",
+                "spanNulls": false,
+                "stacking": {
+                  "group": "A",
+                  "mode": "none"
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": 0
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "gridPos": {
+            "h": 8,
+            "w": 8,
+            "x": 16,
+            "y": 803
+          },
+          "id": 101,
+          "options": {
+            "legend": {
+              "calcs": [],
+              "displayMode": "list",
+              "placement": "bottom",
+              "showLegend": true
+            },
+            "tooltip": {
+              "hideZeros": false,
+              "mode": "multi",
+              "sort": "none"
+            }
+          },
+          "pluginVersion": "12.1.1",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "eewnvr188581sa"
+              },
+              "expr": "qp_vqe_steps_count{optimizer=~\"$optimizer\",molecule_symbols=~\"$molecule\"}",
+              "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+              "refId": "A"
+            }
+          ],
+          "title": "Step Count",
+          "type": "timeseries",
+          "description": "Optimiser iterations per run, as scipy counts them (the x0 row is not a step). Compare with the step budget; a count at the budget means the run was cut off."
         }
       ],
       "title": "VQE Performance",
