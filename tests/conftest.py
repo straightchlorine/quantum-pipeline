@@ -17,9 +17,12 @@ from quantum_pipeline.utils import logger as qp_logger
 def restore_log_levels():
     """--log-level sets every package logger; undo it so one test does not mute the next."""
     level = settings.LOG_LEVEL
+    package = logging.getLogger('quantum_pipeline')
+    package_level = package.level
     saved = {name: logging.getLogger(name).level for name in qp_logger._logger_names}
     yield
     settings.LOG_LEVEL = level
+    package.setLevel(package_level)
     for name in list(qp_logger._logger_names):
         logging.getLogger(name).setLevel(saved.get(name, logging.NOTSET))
 

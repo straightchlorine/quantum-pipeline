@@ -25,5 +25,9 @@ def get_logger(name: str):
 def set_log_level(level: int) -> None:
     """Set the level of every package logger, existing and future."""
     settings.LOG_LEVEL = level
+
+    # Modules that call logging.getLogger(__name__) themselves inherit from this one.
+    logging.getLogger('quantum_pipeline').setLevel(level)
+
     for name in _logger_names:
         logging.getLogger(name).setLevel(level)
