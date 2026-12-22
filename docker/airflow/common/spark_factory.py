@@ -9,8 +9,4 @@ def create_spark_session(app_name):
     Catalog configuration is read from spark-defaults.conf mounted
     into the Spark container. This factory only sets the app name.
     """
-    return (
-        SparkSession.builder
-        .appName(app_name)
-        .getOrCreate()
-    )
+    return SparkSession.builder.appName(app_name).getOrCreate()

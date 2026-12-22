@@ -50,9 +50,9 @@ def schema_registry_container(kafka_container, docker_network):
     """
     kafka_wrapper = kafka_container.get_wrapped_container()
     kafka_wrapper.reload()  # refresh attrs after network connect
-    kafka_internal_host = kafka_wrapper.attrs['NetworkSettings']['Networks'][
-        docker_network.name
-    ]['IPAddress']
+    kafka_internal_host = kafka_wrapper.attrs['NetworkSettings']['Networks'][docker_network.name][
+        'IPAddress'
+    ]
     # The BROKER listener on port 9092 uses PLAINTEXT security protocol
     # (KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=BROKER:PLAINTEXT).
     # Schema Registry requires the actual security protocol, not the listener name.
