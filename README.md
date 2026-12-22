@@ -17,6 +17,14 @@ to keep every iteration it takes to get there.
 
 </div>
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/straightchlorine/quantum-pipeline/master/docs/assets/hydrogen.png"
+       alt="Terminal: quantum-pipeline runs VQE on the hydrogen molecule in STO-3G with 4 qubits and 32 parameters. It converges after 33 steps at a total energy of -1.137284 Ha, 20.525 mHa below the Hartree-Fock reference."
+       width="800">
+</p>
+
+<p align="center"><sub>The hydrogen molecule, H₂, at 0.74 Å. The energy matches exact diagonalisation in the same basis.</sub></p>
+
 ## Architecture
 
 ```mermaid
@@ -48,7 +56,7 @@ Prometheus metrics and a Grafana dashboard with alert rules watch the run. The M
 
 - Runs VQE for every molecule in a JSON file, in `sto3g`, `6-31g` or `cc-pvdz`
 - Simulates with Qiskit Aer on CPU, or on a GPU through the CUDA Thrust backend with the `:gpu` image ([Docker Hub](https://hub.docker.com/r/straightchlorine/quantum-pipeline/tags?name=gpu) &middot; [GHCR](https://github.com/straightchlorine/quantum-pipeline/pkgs/container/quantum-pipeline))
-- Lets you pick the classical optimizer (L-BFGS-B, COBYLA, SLSQP, Nelder-Mead, Powell, BFGS, CG, TNC, Newton-CG, trust-constr), the ansatz depth, the iteration cap and the convergence threshold
+- Lets you pick the classical optimiser (L-BFGS-B, COBYLA, SLSQP, Nelder-Mead, Powell, BFGS, CG, TNC, Newton-CG, trust-constr), the ansatz depth, the step and evaluation limits and the convergence threshold
 - Writes a PDF report and PNG convergence plots to `gen/`
 - Streams each finished run, with all its iterations, to Kafka as Avro, with a schema registry
 - Turns the stream into Iceberg tables with Spark and Airflow
@@ -59,14 +67,14 @@ Prometheus metrics and a Grafana dashboard with alert rules watch the run. The M
 
 ```bash
 pip install quantum-pipeline
-quantum-pipeline -f data/molecules.json -b sto3g --max-iterations 100 --optimizer L-BFGS-B --report
+quantum-pipeline -f data/molecules.json -b sto3g --max-steps 100 --optimizer L-BFGS-B --report
 ```
 
 Or with Docker:
 
 ```bash
 docker pull straightchlorine/quantum-pipeline:cpu
-docker run --rm straightchlorine/quantum-pipeline:cpu -f data/molecules.json -b sto3g --max-iterations 100
+docker run --rm straightchlorine/quantum-pipeline:cpu -f data/molecules.json -b sto3g --max-steps 100
 ```
 
 Both images are on [Docker Hub](https://hub.docker.com/r/straightchlorine/quantum-pipeline/tags) as `straightchlorine/quantum-pipeline:cpu` and `:gpu`, and on [GHCR](https://github.com/straightchlorine/quantum-pipeline/pkgs/container/quantum-pipeline) as `ghcr.io/straightchlorine/quantum-pipeline` with the same tags.
