@@ -39,7 +39,7 @@ class JordanWignerMapper(Mapper):
         # in a different order, so the same seed would give slightly different coefficients.
         # Different run, in each new process.
         #
-        # Sorting the terms before mapping fixes the coefficient ordering;
+        # Sorting the terms before mapping makes the coefficients the same every time;
         # sorting after fixes the order of the Pauli terms in the result.
         ordered = FermionicOp(
             dict(sorted(operator.items())), num_spin_orbitals=operator.num_spin_orbitals

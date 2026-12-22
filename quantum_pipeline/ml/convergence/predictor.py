@@ -289,7 +289,10 @@ class ConvergencePredictor:
             # --
             # The builder carries `converged` through only when df_traj has it, and a run
             # still in flight has no outcome yet.
-            if 'converged' not in df_feat.columns or df_feat['converged'].isnull().all():
+            if (
+                'converged' not in df_feat.columns
+                or df_feat['converged'].isnull().to_numpy().all()
+            ):
                 logger.warning('No target column (converged) at K=%d - skipping', k)
                 continue
 
@@ -352,7 +355,7 @@ class ConvergencePredictor:
             # NaN throughout (energy_delta_k1: step 1 has no predecessor) is filled with 0
             # instead of dropped (keep_empty_features=True in the imputer, see
             # `preprocessing.build_preprocessor`), so the column stays and carries no signal.
-            X = df_feat[all_features]
+            X = df_feat.loc[:, all_features]
 
             # lomo_folds yields (held-out molecule, train rows, test rows) per molecule,
             # as row positions, so X.iloc and y[...] stay aligned with df_feat. It skips
