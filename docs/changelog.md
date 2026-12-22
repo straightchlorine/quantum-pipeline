@@ -10,6 +10,53 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## [3.0.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.0.0)
+
+Optimiser steps and energy evaluations now have separate limits, and every result says
+why the run stopped. Read the breaking changes before you upgrade.
+
+### Breaking changes
+
+- **`--max-iterations` now counts optimiser steps, not energy evaluations.** A step can cost
+  many evaluations, so the same number can mean a much longer run. Use `--max-steps` instead.
+  The old flag still works, with a warning, and will be removed in the next major release.
+- **The default limit is 300 steps.** It was 100 evaluations. The ceiling on evaluations,
+  [`--max-evaluations`](usage/configuration.md#-max-evaluations), stays at 30000.
+- **Saved configurations.** `max_iterations` in a `--load` file is ignored with a warning. Set
+  `max_steps` in the file instead.
+- **`nfev` and `nit`** are now the evaluations and steps the run made, for every optimiser. They
+  were SciPy's own counts, so do not compare them with earlier runs.
+- **Python API.** The limits are keyword-only, and `VQESolver` takes `max_steps` instead of
+  `max_iterations`. `VQERunner` still accepts `max_iterations`, with a warning.
+
+### New
+
+- Each result records its steps, why it stopped and whether it hit a limit; see
+  [What a Run Records](usage/configuration.md#what-a-run-records). The PDF report lists them.
+  The Kafka record does not carry them.
+- Prometheus has new metrics for steps, evaluations and limits, and every VQE metric has a
+  `stop_reason` label. Queries that join on all labels need updating; see
+  [Performance Metrics](monitoring/performance-metrics.md).
+- The log gives each energy on its own line. `--log-level DEBUG` shows why the run stopped.
+
+### Changed
+
+- Under a step limit SLSQP, Nelder-Mead, Powell and TNC no longer stop early on SciPy's default
+  tolerances. They can run longer and end at the limit where they used to report convergence;
+  see [What the Flags Do](usage/optimizers.md#what-the-flags-do).
+- TNC under `--convergence` can use up to 30000 evaluations. Its cap was 500.
+- On the analytic path the same `--seed` gives the same run bit for bit, on one machine with the
+  same library versions.
+
+### Fixed
+
+- `--log-level` now applies to every log line. Some lines ignored it.
+- `--retries` and `--retry-delay` are read as numbers. As text, they would have broken the first
+  Kafka retry.
+- A bad `--molecule-index`, `--seed`, `--file` or `--load` now gives one error line and exit
+  code 2, not a traceback.
+
+---
 ## [2.5.2](https://github.com/straightchlorine/quantum-pipeline/releases/tag/2.5.2)
 
 Bug-fix release for IBM backend selection, noise models and reading VQE results back

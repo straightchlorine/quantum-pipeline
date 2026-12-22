@@ -88,11 +88,9 @@ pins are:
 | `TNC` | `xtol`, `gtol` |
 | `BFGS`, `CG`, `COBYLA`, `Newton-CG` | Nothing; they stop on SciPy's own tolerances |
 
-`BFGS`, `CG` and `COBYLA` are left alone, because a pin cost more evaluations and
-turned converged runs into runs reported as not converged. A pin on `Newton-CG`
-gained nothing. The
-[changelog](../changelog.md#convergence-tolerances-under-a-step-limit) has the
-measurements and the changes since 2.5.2. The table is a single dictionary in
+`BFGS`, `CG` and `COBYLA` are left alone. In development runs on H\(_2\), LiH and
+BeH\(_2\) a pin cost them more evaluations and turned converged runs into runs
+reported as not converged. A pin on `Newton-CG` gained nothing. The table is a single dictionary in
 [`optimizer_config.py`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/optimizer_config.py).
 
 **`--max-evaluations M`** (default 30,000). The pipeline counts evaluations
