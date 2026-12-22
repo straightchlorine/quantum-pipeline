@@ -104,11 +104,11 @@ Produced by the `quantum_feature_processing` DAG and stored under
 | `molecules` | experiment_id, molecule_id | processing_date | Geometry, symbols, masses, charge |
 | `ansatz_info` | experiment_id, molecule_id | processing_date, basis_set | QASM circuit, repetitions, ansatz name, initialization strategy |
 | `performance_metrics` | experiment_id, molecule_id, basis_set | processing_date, basis_set | Timing breakdown, `performance_start` / `performance_end` |
-| `vqe_results` | experiment_id, molecule_id, basis_set | processing_date, basis_set, backend | Energy, iterations, optimizer, `exact_estimator` flag |
+| `vqe_results` | experiment_id, molecule_id, basis_set | processing_date, basis_set, backend | Energy, evaluation count (`total_iterations`), `nfev`, `nit`, optimizer, `exact_estimator` flag |
 | `initial_parameters` | parameter_id | processing_date, basis_set | Starting parameter values, one row per parameter |
 | `optimal_parameters` | parameter_id | processing_date, basis_set | Best parameter values, one row per parameter |
-| `vqe_iterations` | iteration_id | processing_date, basis_set, backend | Per-step energy, std, energy and parameter deltas, running minimum |
-| `iteration_parameters` | parameter_id | processing_date, basis_set | Per-step parameter values, one row per parameter |
+| `vqe_iterations` | iteration_id | processing_date, basis_set, backend | Per-evaluation energy, std, energy and parameter deltas, running minimum |
+| `iteration_parameters` | parameter_id | processing_date, basis_set | Per-evaluation parameter values, one row per parameter |
 | `hamiltonian_terms` | term_id | processing_date, basis_set, backend | Pauli terms with coefficients |
 
 #### Identifiers
@@ -118,7 +118,7 @@ setup, seed) and never of its results. Rerunning the same setup gives the same
 id, so the rerun is skipped and the first run wins. A new seed, basis set or
 setup gives a new id. The exception is a run with performance monitoring on:
 its start time is one of the inputs, so a rerun gets a new id. The ids of the
-child tables are built from the `experiment_id` and a position or step number;
+child tables are built from the `experiment_id` and a position or evaluation index;
 the exact formats are in
 [the processing script](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/docker/airflow/scripts/quantum_incremental_processing.py).
 
@@ -144,10 +144,17 @@ ML-ready datasets. The other four base tables are not used.
 
 | Table | Purpose | Partition Columns |
 |-------|---------|-------------------|
-| `ml_iteration_features` | One row per iteration per experiment: energy signals, rolling statistics, parameter movement, and molecule and configuration context | processing_date |
-| `ml_run_summary` | One row per run, aggregated from the iteration rows: energy and parameter statistics, plateaus, first and last steps of the trajectory, timing | processing_date, basis_set |
+| `ml_iteration_features` | One row per evaluation per experiment: energy signals, rolling statistics, parameter movement, and molecule and configuration context | processing_date |
+| `ml_run_summary` | One row per run, aggregated from the evaluation rows: energy and parameter statistics, plateaus, first and last evaluations of the trajectory, timing | processing_date, basis_set |
 
-At step 1 there is no previous point, so its delta columns (such as
+Many names still say iteration, such as `iteration_step`, `total_iterations` and
+`iteration_parameters`. In all of them an iteration is one
+[evaluation](../scientific/analytic-gradient.md), not an optimiser step.
+`iteration_step` counts evaluations from 1. The number of optimiser steps is `nit`
+in `vqe_results`. No table holds step rows, because the Kafka record does not
+carry them.
+
+At evaluation 1 there is no previous point, so its delta columns (such as
 `energy_delta` and `mean_param_change`) are empty. The rolling and trajectory
 window sizes are configurable; see
 [Airflow Orchestration](airflow-orchestration.md#pipeline_configpy).
@@ -174,10 +181,10 @@ window sizes are configurable; see
 These columns hold a property of the whole run and are repeated unchanged on
 every row of `ml_iteration_features`: `convergence_iteration`,
 `total_iterations`, `final_energy`, `converged`, `relative_iteration`,
-`vqe_time` and `total_time`. At step k they already contain information from
-later steps, so for a model that predicts from the first K steps they are
-labels or bookkeeping, not features. Every other column at step k is computed
-from steps up to k of the same run.
+`vqe_time` and `total_time`. At evaluation k they already contain information
+from later evaluations, so for a model that predicts from the first K evaluations
+they are labels or bookkeeping, not features. Every other column at evaluation k
+is computed from evaluations up to k of the same run.
 
 `converged` is the optimizer's success flag, not agreement with a reference
 energy: a run can converge onto the Hartree-Fock plateau or another point above the exact energy. See also the

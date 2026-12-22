@@ -101,8 +101,8 @@ centralized S3 paths, Iceberg catalog names, ML parameters, and alert email.
 | `S3_WAREHOUSE_URL` | `s3a://features/warehouse/` | Iceberg warehouse location |
 | `CATALOG_FQN` | `quantum_catalog.quantum_features` | Fully qualified Iceberg catalog |
 | `ML_ROLLING_WINDOW` | `5` | Rolling window size for ML iteration features |
-| `ML_TRAJECTORY_HEAD` | `10` | Initial iterations for trajectory features |
-| `ML_TRAJECTORY_TAIL` | `10` | Final iterations for trajectory features |
+| `ML_TRAJECTORY_HEAD` | `10` | Initial evaluations for trajectory features |
+| `ML_TRAJECTORY_TAIL` | `10` | Final evaluations for trajectory features |
 | `AIRFLOW_ALERT_EMAIL` | `quantum_alerts@example.com` | Email for DAG notifications |
 
 To change the ML window sizes, set `ML_ROLLING_WINDOW`, `ML_TRAJECTORY_HEAD` or
@@ -179,7 +179,7 @@ that are not yet in the tables (see
 
 Joins 5 of the normalized Iceberg tables (`vqe_iterations`, `vqe_results`,
 `molecules`, `performance_metrics`, `ansatz_info`) into two ML-ready feature
-tables: `ml_iteration_features` (per-iteration) and `ml_run_summary` (per-run
+tables: `ml_iteration_features` (per-evaluation) and `ml_run_summary` (per-run
 aggregates). It is scheduled on the asset DAG 1 updates on success, so it runs
 as soon as DAG 1 finishes, whatever DAG 1's own schedule is. The tables are
 append-only; see

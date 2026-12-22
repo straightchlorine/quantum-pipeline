@@ -56,7 +56,7 @@ quantum-pipeline \
   --file ./data/molecules.json \
   --gpu \
   --simulation-method statevector \
-  --max-iterations 150
+  --max-steps 150
 ```
 
 With `--gpu` the run uses the Aer exact path; the analytic path is CPU-only.

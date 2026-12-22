@@ -1,6 +1,6 @@
 ---
 title: "Optimizers: COBYLA, L-BFGS-B and More"
-description: "The ten optimisers the pipeline offers for VQE, which need a gradient, how --max-iterations and --convergence set their SciPy options, and which were actually run."
+description: "The ten optimisers the pipeline offers for VQE, which need a gradient, how --max-steps, --max-evaluations and --convergence set their SciPy options, and which were actually run."
 ---
 
 # Optimizers
@@ -32,7 +32,7 @@ Four have a config class of their own; the other six share one generic class.
 | `Powell` | No | 10,000 iterations | Generic |
 | `BFGS` | Yes | 1,000 iterations | Generic |
 | `CG` | Yes | 2,000 iterations | Generic |
-| `TNC` | Yes | 500 evaluations | Generic |
+| `TNC` | Yes | 30,000 evaluations | Generic |
 | `Newton-CG` | Yes, analytic path only | 1,000 iterations | Generic |
 
 The caps are constants in
@@ -49,35 +49,68 @@ The pipeline passes no bounds or constraints to any method, so the
 
 ## What the Flags Do
 
-Both flags are explained in [Configuration](configuration.md#-max-iterations);
-this is what they become in SciPy's options.
+The flags are described in [Configuration](configuration.md#-max-steps); this is
+what they become in SciPy's options.
 
-**`--max-iterations N`** (default 100). The pipeline stops after N evaluations of
-the energy, or after `--max-evaluations` if that is smaller, and returns the best
-energy seen. N is also the SciPy cap. So N counts evaluations, not optimiser
-steps. A gradient optimiser on the Aer path spends one evaluation per parameter
-plus one on every step, as
-[Analytic Gradient Path](../scientific/analytic-gradient.md#two-ways-to-get-a-gradient)
-shows. Every optimiser is given N, with these additions:
+**`--max-steps N`** (default 300). Steps and evaluations are defined in
+[Analytic Gradient Path](../scientific/analytic-gradient.md). A step can cost
+several evaluations, so each has its own flag. The run ends after N steps unless something else stops it first, and
+records the stop reason `MAX_STEPS_REACHED`; SciPy's own wording is kept as the
+optimiser message, as
+[What a Run Records](configuration.md#what-a-run-records) describes. The
+optimisers do not all count the same thing:
 
-| Optimiser | Options set from N |
+| Optimiser | `--max-steps` counts |
 |---|---|
-| `L-BFGS-B` | `maxiter` and `maxfun`, plus `ftol` and `gtol` at 1e-15 |
-| `trust-constr` | `maxiter`, plus `xtol` and `gtol` at 1e-15 |
-| `TNC` | `maxfun` (it has no `maxiter`) |
-| `COBYLA` | `maxiter`; a warning if N is below the parameter count plus 2 |
-| the rest | `maxiter` |
+| `L-BFGS-B`, `BFGS`, `CG`, `Newton-CG`, `SLSQP`, `Powell` | Optimiser steps, passed to SciPy as `maxiter` |
+| `trust-constr`, `Nelder-Mead` | Optimiser steps. SciPy counts the starting point as the first iteration of these two, so the pipeline passes N + 1 as `maxiter` and the run records N steps |
+| `COBYLA` | Evaluations, so `--max-steps N` allows N evaluations. It needs at least the parameter count plus 2 evaluations, SciPy raises N to that when it is lower, and the pipeline warns; with a limit that low the run ends on its starting evaluations and records few or no steps |
+| `TNC` | SciPy has no step option for `TNC`, so the pipeline stops it after N steps itself |
 
-The pipeline's reasoning for the 1e-15 values is that SciPy then stops later than
-with its own tolerances, so the cap decides. A run can still stop earlier.
-SciPy says `maxfun` of `L-BFGS-B` may be exceeded when the gradient is estimated
-numerically
+A step is one row in the step list: the position the optimiser accepted, or kept
+when it rejected its trial step. A rejected step repeats the previous position and is
+recorded all the same, so some step rows hold equal parameters.
+
+Under a step limit the pipeline also sets some convergence tolerances to 1e-15.
+The pipeline's reasoning is that SciPy's own tolerances differ by optimiser and
+would end a slowly improving run early, so the number of steps would depend on
+whether the run happened to converge. With the tolerances pinned, a slowly improving
+run is not cut short by them, though it can still stop before the step limit. The
+pins are:
+
+| Optimiser | Pinned under a step limit |
+|---|---|
+| `L-BFGS-B` | `ftol`, `gtol` |
+| `SLSQP` | `ftol` |
+| `trust-constr` | `xtol`, `gtol` |
+| `Nelder-Mead` | `xatol`, `fatol` |
+| `Powell` | `ftol` |
+| `TNC` | `xtol`, `gtol` |
+| `BFGS`, `CG`, `COBYLA`, `Newton-CG` | Nothing; they stop on SciPy's own tolerances |
+
+`BFGS`, `CG` and `COBYLA` are left alone, because a pin cost more evaluations and
+turned converged runs into runs reported as not converged. A pin on `Newton-CG`
+gained nothing. The
+[changelog](../changelog.md#convergence-tolerances-under-a-step-limit) has the
+measurements and the changes since 2.5.2. The table is a single dictionary in
+[`optimizer_config.py`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/optimizer_config.py).
+
+**`--max-evaluations M`** (default 30,000). The pipeline counts evaluations
+itself and stops after M, for every optimiser. It returns the best energy seen
+and records the stop reason `MAX_EVALUATIONS_REACHED`. `L-BFGS-B` and `TNC` also
+get M as SciPy's `maxfun`, and the stop reason is `MAX_EVALUATIONS_REACHED` whichever
+of the two ended the run; from Python without M, `TNC` takes the default ceiling of
+30,000 as `maxfun`, never the step limit. SciPy says `maxfun` of `L-BFGS-B` may be exceeded
+when the gradient is estimated numerically
 ([L-BFGS-B](https://docs.scipy.org/doc/scipy/reference/optimize.minimize-lbfgsb.html)),
-so the pipeline also counts evaluations itself.
+which is why the pipeline counts as well. A gradient optimiser on the Aer path
+spends one evaluation per parameter plus one on every step, as
+[Analytic Gradient Path](../scientific/analytic-gradient.md#two-ways-to-get-a-gradient)
+shows, so on that path M can end a run before the step limit does.
 
 **`--convergence --threshold T`** (default 1e-6). The pipeline ignores
-`--max-iterations`, with a warning if it was changed. SciPy gets the cap from
-the table above, and `--max-evaluations` (default 30,000) bounds the run.
+`--max-steps`, with a warning if you passed it. SciPy gets the cap from the
+[optimiser table](#the-ten-optimisers), and `--max-evaluations` bounds the run. No tolerance is pinned.
 `L-BFGS-B` gets `ftol` and `gtol` equal to T, and `SLSQP` gets `ftol`. Every
 optimiser except `L-BFGS-B` gets T as SciPy's `tol`; `trust-constr` and
 `Newton-CG` get nothing else. SciPy turns `tol` into the tolerances that method
@@ -86,9 +119,17 @@ so T does not mean the same thing everywhere. For `L-BFGS-B` it is the relative
 change in the energy and the largest gradient component; for `COBYLA` SciPy
 describes it as a lower bound on the size of the trust region.
 
-Without `--convergence` the command line always sends a limit, 100 by default.
-The caps in the table are therefore reached only under `--convergence`, or from
-Python code that passes neither value.
+Without `--convergence` the command line always sends a step limit, 300 by
+default. The caps in that table are therefore reached only under `--convergence`,
+or from a Python config object built with neither value.
+
+From Python, the budgets are keyword-only: `VQESolver` and `VQERunner` take
+everything after their first arguments by keyword, so a positional call written
+for the old meaning raises a `TypeError`. The library classes take `max_steps`
+and `max_evaluations`; only `VQERunner` still accepts `max_iterations`, as a
+deprecated alias of `max_steps`. A step limit together with a threshold raises a
+`ValueError`. `VQERunner` checks the optimiser name and both budgets in its
+constructor, so a bad value fails before any molecule loads.
 
 ## What the Pipeline Refuses
 

@@ -47,11 +47,11 @@ The molecule format fields:
         --file data/molecules.json \
         --molecule-index 0 \
         --basis sto3g \
-        --max-iterations 100 \
+        --max-steps 100 \
         --optimizer L-BFGS-B \
         --ansatz-reps 3 \
         --init-strategy hf \
-        --seed 42 \
+        --seed 1 \
         --report
     ```
 
@@ -63,16 +63,16 @@ The molecule format fields:
         --file data/molecules.json \
         --molecule-index 0 \
         --basis sto3g \
-        --max-iterations 100 \
+        --max-steps 100 \
         --optimizer L-BFGS-B \
         --ansatz-reps 3 \
         --init-strategy hf \
-        --seed 42 \
+        --seed 1 \
         --report
     ```
 
 `--molecule-index 0` selects the first molecule (H\(_2\)). Otherwise, all molecules in the file are processed.
-`--init-strategy hf`, `--ansatz-reps 3` and `--seed 42` are not required, but they make this first run reliable
+`--init-strategy hf`, `--ansatz-reps 3` and `--seed 1` are not required, but they make this first run reliable
 and reproducible (see [Common issues](#common-issues)).
 
 A run without `--shots` is exact (expectation values come from the statevector, no sampling),
@@ -90,7 +90,7 @@ See an [example report (H2, 6-31g, L-BFGS-B, HF init)](https://qp-docs.codextech
 ## Expected output
 
 ```
-2026-06-13 22:30:29,961 - VQERunner - INFO - Processing molecule 1:
+2026-12-22 21:10:31,191 - VQERunner - INFO - Processing molecule 1:
 
 Molecule:
     Multiplicity: 1
@@ -103,19 +103,23 @@ Molecule:
         H   1.008
         H   1.008
 
-2026-06-13 22:30:30,082 - VQERunner - INFO - Hamiltonian generated in 0.120053 seconds.
-2026-06-13 22:30:30,082 - VQERunner - INFO - HF reference energy: -1.116759 Ha
-2026-06-13 22:30:30,100 - VQERunner - INFO - Problem mapped to qubits in 0.017953 seconds.
-2026-06-13 22:30:30,100 - VQERunner - INFO - Running VQE procedure...
-2026-06-13 22:30:30,105 - VQESolver - INFO - Analytic-gradient statevector path: 4 qubits, 32 parameters, optimizer L-BFGS-B.
+2026-12-22 21:10:31,223 - VQERunner - INFO - Hamiltonian generated in 0.031493 seconds.
+2026-12-22 21:10:31,223 - VQERunner - INFO - HF reference energy: -1.116759 Ha
 ...
-2026-06-13 22:30:31,402 - VQESolver - INFO - VQE completed 54 iterations. Best energy: -1.85238817 Ha
-2026-06-13 22:30:31,402 - VQESolver - INFO - Total energy (electronic + nuclear repulsion): -1.13728383 Ha (nuclear repulsion: 0.71510434 Ha)
+2026-12-22 21:10:31,242 - VQERunner - INFO - Problem mapped to qubits in 0.018971 seconds.
+2026-12-22 21:10:31,242 - VQERunner - INFO - Running VQE procedure...
 ...
-2026-06-13 22:30:31,404 - VQERunner - INFO -   VQE Total Energy: -1.137284 Ha
-2026-06-13 22:30:31,404 - VQERunner - INFO -   HF Reference:     -1.116759 Ha
-2026-06-13 22:30:31,404 - VQERunner - INFO -   Deviation:        -20.525 mHa
-2026-06-13 22:30:31,404 - VQERunner - INFO -   HF-deviation score: 73.3/100
+2026-12-22 21:10:34,520 - VQESolver - INFO - Analytic-gradient statevector path: 4 qubits, 32 parameters, optimizer L-BFGS-B.
+...
+2026-12-22 21:10:36,262 - VQESolver - INFO - VQE completed 57 evaluations over 45 steps:
+2026-12-22 21:10:36,262 - VQESolver - INFO -   Best energy: -1.85238817 Ha (evaluation 55)
+2026-12-22 21:10:36,262 - VQESolver - INFO -   Total energy (electronic + nuclear repulsion): -1.13728383 Ha
+2026-12-22 21:10:36,262 - VQESolver - INFO -   Nuclear repulsion: 0.71510434 Ha
+...
+2026-12-22 21:10:36,262 - VQERunner - INFO -   VQE Total Energy: -1.137284 Ha
+2026-12-22 21:10:36,262 - VQERunner - INFO -   HF Reference:     -1.116759 Ha
+2026-12-22 21:10:36,262 - VQERunner - INFO -   Deviation:        -20.525 mHa
+2026-12-22 21:10:36,262 - VQERunner - INFO -   HF-deviation score: 73.3/100
 ```
 
 The VQESolver line shows the analytic path: on a local, exact, noiseless run with a gradient
@@ -126,7 +130,7 @@ The energies are reported in the logs and in the PDF report, not as a single
 "final energy" line. The literature ground-state energy for H\(_2\) with STO-3G
 is about -1.137 Ha; this run reaches -1.13728 Ha, the exact (FCI) value for this basis.
 The "Best energy" line is the electronic part only; the total energy is on the
-"Total energy" line. Timings and the exact iteration count vary by machine.
+"Total energy" line. Timings and the exact counts of evaluations and steps vary by machine.
 Random initialization (the default) can stop above the exact energy, often at the
 Hartree-Fock energy, so the exact value varies between runs (see [Common issues](#common-issues)).
 
@@ -137,7 +141,8 @@ Hartree-Fock energy, so the exact value varies between runs (see [Common issues]
 | `-f` / `--file` | Path to molecule JSON file (required) | - |
 | `--molecule-index` | 0-based index of a single molecule to process | all |
 | `-b` / `--basis` | Basis set: `sto3g`, `6-31g`, `cc-pvdz` | `sto3g` |
-| `--max-iterations` | Maximum VQE iterations | `100` |
+| `--max-steps` | Maximum optimiser steps | `300` |
+| `--max-evaluations` | Ceiling on energy evaluations | `30000` |
 | `--optimizer` | Optimization algorithm (see [Optimizer Guide](../usage/optimizers.md)) | `L-BFGS-B` |
 | `--ansatz` | Ansatz type: `EfficientSU2`, `RealAmplitudes`, `ExcitationPreserving` | `EfficientSU2` |
 | `-ar` / `--ansatz-reps` | Ansatz repetition depth | `2` |
@@ -157,12 +162,9 @@ See [Configuration](../usage/configuration.md) for the full parameter reference.
 
 ## Convergence-based optimization
 
-When `--convergence` is enabled, the default iteration limit (100) is dropped and the optimizer
-runs until the threshold is met or until [`--max-evaluations`](../usage/configuration.md#-max-evaluations) (default 30000)
-is reached.
-
-If `--convergence` is set, `--max-iterations` is ignored, with a warning if it was
-set to a non-default value.
+When `--convergence` is enabled, `--max-steps` does not apply. The run stops when the optimiser's
+test passes at the threshold, or at its [SciPy cap](../usage/optimizers.md#the-ten-optimisers) or
+[`--max-evaluations`](../usage/configuration.md#-max-evaluations). The rules and defaults are in [Configuration](../usage/configuration.md#-convergence-and-threshold).
 
 ```bash
 quantum-pipeline \
@@ -181,7 +183,7 @@ If you have an NVIDIA GPU:
 quantum-pipeline \
     --file data/molecules.json \
     --basis sto3g \
-    --max-iterations 100 \
+    --max-steps 100 \
     --gpu \
     --simulation-method statevector
 ```
@@ -193,7 +195,7 @@ docker run --rm --gpus all \
     straightchlorine/quantum-pipeline:gpu \
     --file data/molecules.json \
     --gpu \
-    --max-iterations 100
+    --max-steps 100
 ```
 
 See [GPU Acceleration Guide](../deployment/gpu-acceleration.md) for setup details.
@@ -206,7 +208,7 @@ Send VQE results to a Kafka topic in real time:
 quantum-pipeline \
     --file data/molecules.json \
     --basis sto3g \
-    --max-iterations 100 \
+    --max-steps 100 \
     --kafka
 ```
 
@@ -214,10 +216,10 @@ This requires Kafka and Schema Registry to be running. If the broker is unreacha
 
 ## Common issues
 
-**Simulation takes too long?** Use fixed iterations instead of `--convergence`. Consider also starting with `sto3g` basis set for faster execution.
+**Simulation takes too long?** Use a fixed step limit (`--max-steps`) instead of `--convergence`. Consider also starting with `sto3g` basis set for faster execution.
 
 **Results do not match reference energies?** Random initialization often stops on the Hartree-Fock plateau instead of the exact energy (see [Converged Energies](../scientific/benchmarking.md#converged-energies)).
-Try `--init-strategy hf --ansatz-reps 3` for Hartree-Fock-based initialization, or increase `--max-iterations`.
+Try `--init-strategy hf --ansatz-reps 3` for Hartree-Fock-based initialisation, or increase `--max-steps`.
 With `hf` at the default 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
 
 **Memory errors with large molecules?** Use `--simulation-method matrix_product_state`, reduce `--ansatz-reps`, or use a smaller basis set.

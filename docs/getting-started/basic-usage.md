@@ -36,7 +36,7 @@ quantum-pipeline --file data/molecules.json --molecule-index 0
     ```bash
     quantum-pipeline \
         --file data/molecules.json \
-        --max-iterations 10
+        --max-steps 10
     ```
 
 === "Full run with report"
@@ -44,7 +44,7 @@ quantum-pipeline --file data/molecules.json --molecule-index 0
     quantum-pipeline \
         --file data/molecules.json \
         --basis cc-pvdz \
-        --max-iterations 200 \
+        --max-steps 200 \
         --optimizer L-BFGS-B \
         --report
     ```
@@ -55,7 +55,7 @@ quantum-pipeline --file data/molecules.json --molecule-index 0
         --file data/molecules.json \
         --gpu \
         --simulation-method statevector \
-        --max-iterations 150
+        --max-steps 150
     ```
 
 === "With Kafka streaming"
@@ -63,7 +63,7 @@ quantum-pipeline --file data/molecules.json --molecule-index 0
     quantum-pipeline \
         --file data/molecules.json \
         --kafka \
-        --max-iterations 100
+        --max-steps 100
     ```
 
     If the broker is unreachable, the run exits with code 1 after spooling the results to `gen/undelivered/`.
@@ -73,13 +73,16 @@ quantum-pipeline --file data/molecules.json --molecule-index 0
 `--dump` saves the current CLI configuration. It writes a JSON file to
 `run_configs/` with a name built from the molecule file, basis set, optimizer,
 backend, and date (for example `molecules-cc-pvdz-L-BFGS-B-local-20260613.json`).
-The run then continues as normal; `--dump` does not skip the simulation:
+The run then continues as normal; `--dump` does not skip the simulation. The example
+picks the first molecule (H2): in `cc-pvdz` the other molecules in `data/molecules.json`
+need far more qubits than a statevector simulation can hold (see [Basis Sets](../scientific/basis-sets.md)):
 
 ```bash
 quantum-pipeline \
     --file data/molecules.json \
+    --molecule-index 0 \
     --basis cc-pvdz \
-    --max-iterations 200 \
+    --max-steps 200 \
     --optimizer L-BFGS-B \
     --dump
 ```
@@ -220,7 +223,7 @@ See [Monitoring](../monitoring/index.md) for more.
 quantum-pipeline \
     --file data/molecules.json \
     --basis sto3g \
-    --max-iterations 50 \
+    --max-steps 50 \
     --optimizer COBYLA
 ```
 
@@ -230,7 +233,7 @@ quantum-pipeline \
 quantum-pipeline \
     --file data/molecules.json \
     --basis sto3g \
-    --max-iterations 150 \
+    --max-steps 150 \
     --optimizer L-BFGS-B \
     --ansatz-reps 2
 ```
@@ -259,7 +262,7 @@ from quantum_pipeline.runners.vqe_runner import VQERunner
 runner = VQERunner(
     filepath='data/molecules.json',
     basis_set='sto3g',
-    max_iterations=100,
+    max_steps=300,
     optimizer='L-BFGS-B',
     default_shots=None,  # exact expectation values, needed by L-BFGS-B
     init_strategy='hf',
@@ -270,7 +273,9 @@ runner.run()
 # Results are stored per molecule
 for result in runner.run_results:
     print(f'{result.basis_set}: {result.vqe_result.minimum:.6f} Ha')
-    print(f'  Iterations: {len(result.vqe_result.iteration_list)}')
+    print(f'  Evaluations: {len(result.vqe_result.iteration_list)}')
+    print(f'  Steps: {result.vqe_result.nit}')
+    print(f'  Stop reason: {result.vqe_result.stop_reason}')
     print(f'  Total time: {result.total_time:.2f}s')
 ```
 

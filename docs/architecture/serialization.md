@@ -117,15 +117,19 @@ graph LR
 | Field | Type | Description |
 |---|---|---|
 | `initial_data` | VQEInitialData | Backend, ansatz, initial parameters |
-| `iteration_list` | array of VQEProcess | Per-iteration energy and parameters |
+| `iteration_list` | array of VQEProcess | Per-evaluation energy and parameters |
 | `minimum` | double | Lowest energy found |
 | `optimal_parameters` | array of double | Best parameter values |
 | `maxcv` | double (nullable) | Maximum constraint violation |
 | `minimization_time` | double | Optimization wall time (seconds) |
 | `nuclear_repulsion_energy` | double (nullable) | Nuclear repulsion energy from PySCF |
-| `success` | boolean (nullable) | Whether optimizer reported convergence |
-| `nfev` | int (nullable) | Number of function evaluations |
-| `nit` | int (nullable) | Number of optimizer iterations |
+| `success` | boolean (nullable) | Whether the run converged; false when the package stopped it |
+| `nfev` | int (nullable) | Energy evaluations the run made, the length of `iteration_list` |
+| `nit` | int (nullable) | Optimiser steps recorded, for every optimiser |
+
+The Kafka record leaves out the step rows, the wall time and gradient norm of each
+row, and the stop details. See
+[What a Run Records](../usage/configuration.md#what-a-run-records).
 
 ### VQEInitialData
 
@@ -146,15 +150,15 @@ graph LR
 | `ansatz_name` | string (nullable) | Ansatz class name |
 | `exact_estimator` | boolean | Whether expectation values were exact (no shot noise); default `false` |
 
-### VQEProcess (per-iteration)
+### VQEProcess (per evaluation)
 
 | Field | Type | Description |
 |---|---|---|
-| `iteration` | int | Iteration number |
-| `parameters` | array of double | Parameter values at this step |
-| `result` | double | Energy at this step |
+| `iteration` | int | Evaluation number |
+| `parameters` | array of double | Parameter values at this evaluation |
+| `result` | double | Energy at this evaluation |
 | `std` | double | Standard deviation of energy estimate |
-| `energy_delta` | double (nullable) | Change from previous iteration |
+| `energy_delta` | double (nullable) | Change from previous evaluation |
 | `parameter_delta_norm` | double (nullable) | L2 norm of parameter change |
 | `cumulative_min_energy` | double (nullable) | Best energy seen so far |
 

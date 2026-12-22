@@ -29,15 +29,15 @@ This page provides solutions to common issues encountered when installing, confi
 
 ### VQE Convergence Failure
 
-**Symptom:** The simulation completes but reports that convergence was not achieved. The optimizer reached the maximum iteration limit without finding a minimum.
+**Symptom:** The run stops at a limit before the optimiser converged. Under a step limit the log says "VQE completed", and `--log-level DEBUG` shows the stop reason. With `--convergence` the log says "convergence not achieved"; `--max-steps` does not apply there, so raise `--max-evaluations` or pick an optimiser with a higher [SciPy cap](../usage/optimizers.md#the-ten-optimisers).
 
-**Cause:** The default iteration limit may be too low for complex molecules, or the initial parameters are stuck in a barren plateau region.
+**Cause:** The default step limit (300) may be too low for complex molecules, or the initial parameters are stuck in a barren plateau region.
 
 **Solution:**
 
 ```bash
-# Increase the maximum number of iterations
-quantum-pipeline -f data/molecules.json --max-iterations 500
+# Increase the maximum number of optimiser steps
+quantum-pipeline -f data/molecules.json --max-steps 500
 
 # Try Hartree-Fock initialisation; with EfficientSU2 it stalls less often at 3 repetitions
 quantum-pipeline -f data/molecules.json --init-strategy hf --ansatz-reps 3
@@ -102,8 +102,8 @@ nvidia-smi
 **Solution:**
 
 Run multiple simulations with different seeds, or use `--init-strategy hf` to start from the Hartree-Fock state.
-In one H2/6-31g run with L-BFGS-B, random init spent over 1000 iterations and ended at a positive energy,
-while HF init reached -1.857 Ha in 50 iterations.
+In one H2/6-31g run with L-BFGS-B, random init spent over 1000 evaluations and ended at a positive energy,
+while HF init reached -1.857 Ha in 50 evaluations (see the table in the [changelog](../changelog.md#200)).
 With `hf` at the default 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
 
 ## Docker Issues

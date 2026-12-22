@@ -54,9 +54,9 @@ The `optimizer`, `molecule`, and `container_type` variables support multi-select
 
 ## Dashboard Layout
 
-The dashboard has 73 panels organized into 9 rows. Six rows (VQE Performance, Batch Generation, System Resources, Data Platform, Databases, Orchestration) are collapsed by default; three (Quality Metrics, GPU, Block Storage) are expanded.
+The dashboard has 74 panels organised into 9 rows. Six rows (VQE Performance, Batch Generation, System Resources, Data Platform, Databases, Orchestration) are collapsed by default; three (Quality Metrics, GPU, Block Storage) are expanded.
 
-### Row 1: VQE Performance (7 panels)
+### Row 1: VQE Performance (8 panels)
 
 Detailed performance analysis across container configurations.
 
@@ -64,11 +64,12 @@ Detailed performance analysis across container configurations.
 |-------|------|--------|
 | VQE Efficiency | Gauge | `qp_vqe_efficiency{...}` |
 | Overhead Ratio | Gauge | `qp_vqe_overhead_ratio{...}` |
-| Iterations per Second | Time Series | `qp_vqe_iterations_per_second{...}` |
+| Evaluations per Second | Time Series | `qp_vqe_iterations_per_second{...}` |
 | Setup Ratio | Time Series | `qp_vqe_setup_ratio{...}` |
 | VQE Total Time | Time Series | `qp_vqe_total_time{...}` |
-| Time per Iteration | Time Series | `qp_vqe_time_per_iteration{...}` |
-| Iteration Count | Time Series | `qp_vqe_iterations_count{...}` |
+| Time per Evaluation | Time Series | `qp_vqe_time_per_iteration{...}` |
+| Evaluation Count | Time Series | `qp_vqe_iterations_count{...}` |
+| Step Count | Time Series | `qp_vqe_steps_count{...}` |
 
 ### Row 2: Batch Generation (7 panels)
 

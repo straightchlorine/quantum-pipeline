@@ -50,10 +50,10 @@ sequenceDiagram
 
     VQERunner->>VQESolver: solve()
     Note over VQESolver: Build ansatz, initial parameters
-    loop Each Optimizer Iteration (scipy.optimize.minimize)
+    loop Each Energy Evaluation (scipy.optimize.minimize)
         VQESolver->>QiskitAer: Evaluate energy (EstimatorV2)
         QiskitAer->>VQESolver: Energy and standard deviation
-        VQESolver->>VQESolver: Record iteration (parameters, energy)
+        VQESolver->>VQESolver: Record evaluation (parameters, energy)
     end
     Note over VQERunner: Track vqe_time
 
@@ -78,7 +78,7 @@ sequenceDiagram
 
 ### Data Collected Per Simulation
 
-- **Per iteration**: parameters, energy, standard deviation, energy delta, parameter delta norm, cumulative minimum energy
+- **Per evaluation**: parameters, energy, standard deviation, energy delta, parameter delta norm, cumulative minimum energy
 - **Timing**: hamiltonian construction, Jordan-Wigner mapping, VQE optimization, total wall time
 - **Molecule info**: atomic symbols, coordinates, charge, multiplicity, basis set
 - **System metrics**: CPU usage, memory consumption (exported to Prometheus)
@@ -107,7 +107,7 @@ graph LR
     style GRAF fill:#e8f5e9,color:#1b5e20
 ```
 
-**VQE metrics**: `qp_vqe_total_time`, `qp_vqe_hamiltonian_time`, `qp_vqe_mapping_time`, `qp_vqe_vqe_time`, `qp_vqe_minimum_energy`, `qp_vqe_iterations_count`, `qp_vqe_optimal_parameters_count`
+**VQE metrics**: `qp_vqe_total_time`, `qp_vqe_hamiltonian_time`, `qp_vqe_mapping_time`, `qp_vqe_vqe_time`, `qp_vqe_minimum_energy`, `qp_vqe_iterations_count`, `qp_vqe_steps_count`, `qp_vqe_nfev`, `qp_vqe_nit`, `qp_vqe_budget_hit`, `qp_vqe_optimal_parameters_count`
 
 **HF reference metrics**: `qp_vqe_reference_energy`, `qp_vqe_energy_error_hartree`, `qp_vqe_energy_error_millihartree`, `qp_vqe_hf_deviation_score`
 
@@ -320,7 +320,7 @@ append-only and partitioned by `processing_date` (`ml_run_summary` also by
 
 | Table | Purpose |
 |---|---|
-| `ml_iteration_features` | Per-iteration feature vectors for convergence prediction |
+| `ml_iteration_features` | Per-evaluation feature vectors for convergence prediction |
 | `ml_run_summary` | Per-run aggregate features for energy estimation |
 
 All tables live under `quantum_catalog.quantum_features` (Hadoop catalog backed
@@ -349,7 +349,7 @@ The [`quantum_pipeline/ml/`](https://codeberg.org/piotrkrzysztof/quantum-pipelin
 package is experimental and in development. It is not part of a normal run and
 is not integrated into the core VQE flow. It holds:
 
-- **convergence** - predicts whether a VQE run will converge from the features of its first K iterations
+- **convergence** - predicts whether a VQE run will converge from the features of its first K evaluations
 - **energy** - estimates the final ground-state energy from a partial optimization trajectory
 - **schema** - the input contract the two predictors share
 - **preprocessing** - feature extraction utilities for ML model training
