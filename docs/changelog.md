@@ -20,20 +20,23 @@ why the run stopped. Read the breaking changes before you upgrade.
 - **`--max-iterations` now counts optimiser steps, not energy evaluations.** A step can cost
   many evaluations, so the same number can mean a much longer run. Use `--max-steps` instead.
   The old flag still works, with a warning, and will be removed in the next major release.
-- **The default limit is 300 steps.** It was 100 evaluations. The ceiling on evaluations,
+  COBYLA is the exception: its step limit still counts evaluations.
+- **The default limit is 300 steps**, from Python too. It was 100 evaluations. The ceiling on evaluations,
   [`--max-evaluations`](usage/configuration.md#-max-evaluations), stays at 30000.
 - **Saved configurations.** `max_iterations` in a `--load` file is ignored with a warning. Set
   `max_steps` in the file instead.
 - **`nfev` and `nit`** are now the evaluations and steps the run made, for every optimiser. They
-  were SciPy's own counts, so do not compare them with earlier runs.
-- **Python API.** The limits are keyword-only, and `VQESolver` takes `max_steps` instead of
-  `max_iterations`. `VQERunner` still accepts `max_iterations`, with a warning.
+  were SciPy's own counts, so do not compare them with earlier runs. This includes the values in
+  Kafka records.
+- **Python API.** `VQERunner` arguments after `basis_set` and `VQESolver` arguments after
+  `backend_config` are keyword-only. `VQESolver` takes `max_steps` instead of `max_iterations`;
+  `VQERunner` still accepts the old name, with a warning.
 
 ### New
 
 - Each result records its steps, why it stopped and whether it hit a limit; see
   [What a Run Records](usage/configuration.md#what-a-run-records). The PDF report lists them.
-  The Kafka record does not carry them.
+  The Kafka record does not carry these new fields.
 - Prometheus has new metrics for steps, evaluations and limits, and every VQE metric has a
   `stop_reason` label. Queries that join on all labels need updating; see
   [Performance Metrics](monitoring/performance-metrics.md).
@@ -51,8 +54,8 @@ why the run stopped. Read the breaking changes before you upgrade.
 ### Fixed
 
 - `--log-level` now applies to every log line. Some lines ignored it.
-- `--retries` and `--retry-delay` are read as numbers. As text, they would have broken the first
-  Kafka retry.
+- `--retries` and `--retry-delay` are read as numbers. Before, passing `--retries` made every
+  Kafka send fail, and `--retry-delay` broke the first retry.
 - A bad `--molecule-index`, `--seed`, `--file` or `--load` now gives one error line and exit
   code 2, not a traceback.
 
