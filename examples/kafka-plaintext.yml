@@ -75,7 +75,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.cpu
-    command: ["--file", "data/molecules.json", "--molecule-index", "0", "--max-iterations", "5", "--kafka"]
+    command: ["--file", "data/molecules.json", "--molecule-index", "0", "--max-steps", "5", "--kafka"]
 
   quantum-pipeline-gpu:
     !!merge <<: *solver
@@ -83,7 +83,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.gpu
-    command: ["--file", "data/molecules.json", "--molecule-index", "0", "--max-iterations", "5", "--kafka", "--gpu"]
+    command: ["--file", "data/molecules.json", "--molecule-index", "0", "--max-steps", "5", "--kafka", "--gpu"]
     deploy:
       resources:
         reservations:
