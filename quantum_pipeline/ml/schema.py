@@ -17,7 +17,7 @@ RUN_KEY = 'experiment_id'
 """Column identifying one VQE run in `ml_iteration_features`."""
 
 FIRST_ITERATION = 1
-"""First `iteration_step` of a run; `VQESolver.current_iter` starts at 1."""
+"""First `iteration_step` of a run; `VQESolver.current_evaluation` starts at 1."""
 
 # Fixtures for synthetic development data; the energies are curve shapes, not benchmarks.
 SYNTHETIC_MOLECULES: list[dict[str, Any]] = [

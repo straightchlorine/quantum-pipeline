@@ -5,14 +5,18 @@ DEFAULTS: dict[str, Any] = {
     'ansatz_reps': 2,
     'local': True,
     'ibm_quantum': False,
-    'max_iterations': 100,
+    # Optimiser step budget (scipy maxiter).
+    # Currently one global value across qubit tiers. Solves issue where
+    # "aborted at 15 % of the budget" error wasn't comparable between small and large molecules.
+    # NOTE: --max-iterations is a deprecated alias of --max-steps and has no default of its own.
+    'max_steps': 300,
     # Hard ceiling on objective (energy) evaluations.
     # --
     # Makes the run terminate and bounds the result size (one recorded row per evaluation).
     # It lets the broker limit in compose/docker-compose.ml.yaml be a fixed number.
     # None disables it, at the cost of both guarantees.
     #
-    # When max_iterations is also set the smaller of the two applies.
+    # Independent of max_steps: the run ends at whichever limit it reaches first.
     # --
     # Introduced in order to (just in case) count the --convergence runs. scipy's
     # maxiter (15000) counts optimiser *steps* and the Aer lanes spend n_params + 1 evals

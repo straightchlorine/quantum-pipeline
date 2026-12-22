@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from qiskit.circuit import QuantumCircuit
@@ -23,6 +23,32 @@ class VQEInitialData:
     exact_estimator: bool = False
 
 
+# One objective call.
+# Rows written before iteration_kind existed are all of this kind.
+ITERATION_KIND_EVALUATION = 'evaluation'
+# One accepted optimiser step.
+# Index 0 is x0 - scipy's callback never fires for this.
+ITERATION_KIND_STEP = 'step'
+
+# stop_reason is one of these values:
+# it's selected by the solver from its counters and the optimiser's success flag,
+# not from the optimizer's message text
+
+# Optimizer's own convergence test passed (doesn't imply a result close to FCI).
+STOP_REASON_CONVERGED = 'CONVERGED'
+# The step limit was reached without convergence.
+# For COBYLA the limit counts objective calls.
+STOP_REASON_MAX_STEPS = 'MAX_STEPS_REACHED'
+# The evaluation limit was reached without convergence:
+# - the solver's guard,
+# - or the optimiser's own cap ended the run.
+STOP_REASON_MAX_EVALUATIONS = 'MAX_EVALUATIONS_REACHED'
+# A step callback stopped the run.
+STOP_REASON_CALLBACK_STOP = 'CALLBACK_STOP'
+# The optimiser reported failure with no limit reached, for example a loss of precision.
+STOP_REASON_OPTIMIZER_STOPPED = 'OPTIMIZER_STOPPED'
+
+
 @dataclass
 class VQEProcess:
     iteration: int
@@ -32,6 +58,11 @@ class VQEProcess:
     energy_delta: np.float64 | None = None
     parameter_delta_norm: np.float64 | None = None
     cumulative_min_energy: np.float64 | None = None
+    # seconds since minimize() started, cumulative
+    wall_time: float | None = None
+    iteration_kind: str = ITERATION_KIND_EVALUATION
+    # gradient norm at this row's parameters, when the gradient was analytic
+    grad_norm: np.float64 | None = None
 
 
 @dataclass
@@ -43,9 +74,26 @@ class VQEResult:
     maxcv: np.float64 | None
     minimization_time: np.float64
     nuclear_repulsion_energy: np.float64 | None = None
+    # False if the package ended the run, whatever the optimiser would have reported.
     success: bool | None = None
+    # Energy evaluations of the run: the length of iteration_list, for every optimiser.
     nfev: int | None = None
+    # Optimiser steps: the length of step_list less the x0 row, for every optimiser.
     nit: int | None = None
+    # One of the STOP_REASON_* values.
+    stop_reason: str | None = None
+    # One row per accepted optimiser step, index 0 = x0, apart from iteration_list.
+    step_list: list[VQEProcess] = field(default_factory=list)
+    # True exactly when stop_reason is a limit (steps or evaluations).
+    budget_hit: bool | None = None
+    # The optimiser's own message, verbatim;
+    # None when the optimiser never returned.
+    optimizer_message: str | None = None
+    # `iteration` of the evaluation row that gave `minimum`:
+    # the lowest energy over all evaluation rows, the first of them on a tie.
+    # After an evaluation limit this row can lie beyond the last step row,
+    # no step row need reach the minimum.
+    minimum_evaluation: int | None = None
 
     @property
     def total_energy(self) -> np.float64:

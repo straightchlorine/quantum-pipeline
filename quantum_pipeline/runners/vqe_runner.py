@@ -7,9 +7,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
+from pyscf import lib as pyscf_lib
 from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
 
 from quantum_pipeline.circuits import HFData
+from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
 from quantum_pipeline.drivers.basis_sets import validate_basis_set
@@ -18,6 +20,7 @@ from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.monitoring import get_performance_monitor
 from quantum_pipeline.report.report_generator import ReportGenerator
 from quantum_pipeline.runners.runner import Runner
+from quantum_pipeline.solvers.optimizer_config import OptimizerConfigFactory
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError, VQESolver
 from quantum_pipeline.stream.kafka_interface import KafkaProducerError, VQEKafkaProducer
 from quantum_pipeline.stream.serialization.interfaces.vqe import VQEDecoratedResultInterface
@@ -40,6 +43,11 @@ _HA_TO_MILLIHARTREE = 1000.0
 _LOG_DECADES_TO_ZERO = 5.0  # ~5 decades of mHa deviation spans the full 100..0 range
 
 
+def _steps_count(result: VQEResult) -> int:
+    """Accepted optimiser steps: row 0 of step_list is x0, not a step."""
+    return max(len(result.step_list) - 1, 0)
+
+
 class VQERunOutput(NamedTuple):
     """Per-molecule outputs of run_vqe, returned instead of being stashed on self."""
 
@@ -57,7 +65,8 @@ class VQERunner(Runner):
         self,
         filepath: str,
         basis_set: str = 'sto3g',
-        max_iterations: int | None = 100,
+        *,
+        max_steps: int | None = None,
         convergence_threshold: float | None = None,
         max_evaluations: int | None = None,
         optimizer: str = 'COBYLA',
@@ -72,23 +81,65 @@ class VQERunner(Runner):
         kafka_config: ProducerConfig | None = None,
         backend_config: BackendConfig | None = None,
         molecule_index: int | None = None,
+        max_iterations: int | None = None,
     ) -> None:
+        """Build a runner.
+
+        Everything after `basis_set` is keyword-only, the budgets included: an old positional call
+        that meant evaluations by its third argument now fails instead of meaning steps.
+        """
         super().__init__()
+        if max_iterations is not None:
+            if max_steps is not None:
+                raise InvalidSolverConfigError(
+                    'max_iterations is a deprecated alias for max_steps; pass one.'
+                )
+
+            self.logger.warning('max_iterations is deprecated; use max_steps.')
+            max_steps = max_iterations
+
+        # None is a real budget only in convergence mode - no step cap.
+        # Bbare runner outside that mode takes the project default, as the CLI does.
+        if max_steps is None and convergence_threshold is None:
+            max_steps = DEFAULTS['max_steps']
+
+        for name, value in (('max_steps', max_steps), ('max_evaluations', max_evaluations)):
+            if value is None:
+                continue
+
+            # A --load file or the Python API never passes through the CLI's positive_int.
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise InvalidSolverConfigError(f'{name} must be an int, got {value!r}')
+            if value < 1:
+                raise InvalidSolverConfigError(f'{name} must be at least 1, got {value}')
+
         self.filepath = filepath
         self.molecule_index = molecule_index
         self.basis_set = basis_set
-        self.max_iterations = max_iterations
+        self.max_steps = max_steps
+
         self.ansatz_reps = ansatz_reps
         self.ansatz_type = ansatz_type
         self.optimizer = optimizer
         self.default_shots = default_shots
         self.no_analytic = no_analytic
+
         self.convergence_threshold = convergence_threshold
         self.max_evaluations = max_evaluations
         self.seed = seed
         self.init_strategy = init_strategy
-        # TODO: validate the optimizer name (and other config) here so a config error fails
-        # TODO: before the molecule loop instead of once per molecule
+
+        # A bad optimiser name or budget fails here, not once per molecule inside the loop.
+        # Only config errors are converted: InvalidSolverConfigError is re-raised by run().
+        try:
+            OptimizerConfigFactory.create_config(
+                optimizer,
+                max_steps=max_steps,
+                max_evaluations=max_evaluations,
+                convergence_threshold=convergence_threshold,
+            )
+        except ValueError as e:
+            raise InvalidSolverConfigError(str(e)) from e
 
         self.report = report
         if self.report:
@@ -96,7 +147,7 @@ class VQERunner(Runner):
 
         self.kafka = kafka
         if self.kafka:
-            # ProducerConfig.from_dict({}) fills every field from DEFAULTS.
+            # fills in the defaults in case no config
             self.kafka_config = kafka_config or ProducerConfig.from_dict({})
 
         # backend_config is the single source of truth; fall back to the project
@@ -114,18 +165,29 @@ class VQERunner(Runner):
             else 3
         )
 
+        # molecule results
         self.run_results: list[VQEDecoratedResult] = []
-        # Molecule indices whose results failed to reach Kafka (spooled to disk instead).
+
+        # indices whose results failed to reach Kafka (spooled to disk)
         self._undelivered: list[int] = []
 
-        # Molecule indices whose computation raised; the batch carries on and run() raises
-        # once every molecule has been attempted.
+        # indices whose computation raised;
+        # the batch carries on and run() raises once every molecule has been attempted.
         self._failed: list[int] = []
 
-        # Lazily-created shared Kafka producer (see _get_producer).
+        # lazy-created shared Kafka producer
         self._producer: VQEKafkaProducer | None = None
 
         self.performance_monitor = get_performance_monitor()
+
+    @property
+    def max_iterations(self) -> int | None:
+        """Deprecated read alias for ``max_steps``.
+
+        Read-only: a write cannot say whether the caller means steps or evaluations, and the two
+        budgets are separate now.
+        """
+        return self.max_steps
 
     @staticmethod
     def default_backend() -> BackendConfig:
@@ -142,7 +204,10 @@ class VQERunner(Runner):
     def provide_hamiltonian(self, molecule: MoleculeInfo) -> tuple[FermionicOp, HFData]:
         """Generate the second quantized operator and extract HF data."""
         driver = PySCFDriver.from_molecule(molecule, basis=self.basis_set)
-        problem = driver.run()
+        # Threaded SCF and integral transforms sum in a timing-dependent order, so two builds of
+        # one molecule differ in the last bits. One OpenMP thread, for this call only, fixes it.
+        with pyscf_lib.with_omp_threads(1):
+            problem = driver.run()
         second_q_op = problem.second_q_ops()[0]
 
         num_particles = problem.num_particles
@@ -198,7 +263,7 @@ class VQERunner(Runner):
             solver = VQESolver(
                 qubit_op=qubit_op,
                 backend_config=backend_config,
-                max_iterations=self.max_iterations,
+                max_steps=self.max_steps,
                 optimization_level=self.optimization_level,
                 optimizer=self.optimizer,
                 ansatz_reps=self.ansatz_reps,
@@ -298,6 +363,12 @@ class VQERunner(Runner):
             'vqe_time': float(run.vqe_time),
             'minimum_energy': float(result.total_energy),
             'iterations_count': len(result.iteration_list),
+            'steps_count': _steps_count(result),
+            'nfev': result.nfev,
+            'nit': result.nit,
+            # bools are not exported as numbers, so a flag goes out as 0/1
+            'budget_hit': None if result.budget_hit is None else int(result.budget_hit),
+            'stop_reason': result.stop_reason or 'unknown',
             'optimal_parameters_count': len(result.optimal_parameters),
             # HF-deviation metrics
             'reference_energy': deviation_metrics.get('reference_energy_hartree'),
@@ -316,7 +387,8 @@ class VQERunner(Runner):
             molecule_symbols=molecule_name,
             basis_set=self.basis_set,
             optimizer=self.optimizer,
-            max_iterations=self.max_iterations,
+            max_steps=self.max_steps,
+            max_evaluations=self.max_evaluations,
             backend_type=backend_type,
         )
 
@@ -337,6 +409,8 @@ class VQERunner(Runner):
             mapping_time=run.mapping_time,
             vqe_time=run.vqe_time,
             iterations_count=len(result.iteration_list),
+            steps_count=_steps_count(result),
+            stop_reason=result.stop_reason,
             optimal_parameters_count=len(result.optimal_parameters),
         )
 
@@ -419,12 +493,14 @@ class VQERunner(Runner):
                 if self._producer is not None
                 else VQEDecoratedResultInterface(SchemaRegistry())
             )
+
             payload = serializer.serialize(decorated_result)
             UNDELIVERED_DIR.mkdir(parents=True, exist_ok=True)
             path = UNDELIVERED_DIR / f'molecule_{molecule_id}.json'
             with open(path, 'w') as f:
                 json.dump(payload, f, default=str)
             self.logger.warning(f'Spooled undelivered result to {path} as JSON.')
+
         except Exception as e:
             self.logger.error(
                 f'Failed to spool undelivered result for molecule {molecule_id}: {e}'
@@ -436,11 +512,18 @@ class VQERunner(Runner):
         if self.molecule_index is not None:
             # Negative indices must be rejected too: Python would silently wrap them
             # and run a different molecule than the caller asked for.
+            # InvalidSolverConfigError, not IndexError: the CLI turns it into a usage error.
             if not 0 <= self.molecule_index < len(self.molecules):
-                raise IndexError(
-                    f'molecule-index {self.molecule_index} out of range '
-                    f'(file has {len(self.molecules)} molecules)'
+                valid = (
+                    f'valid: 0 to {len(self.molecules) - 1}'
+                    if self.molecules
+                    else 'the file has no molecules'
                 )
+                raise InvalidSolverConfigError(
+                    f'--molecule-index {self.molecule_index} is out of range for '
+                    f'{self.filepath} ({valid})'
+                )
+
             # molecule_id stays the molecule's position in the file
             # (for identification in the result + metrics)
             selected = [self.molecule_index]
@@ -466,6 +549,7 @@ class VQERunner(Runner):
                         )
                         self._failed.append(molecule_id)
                         continue
+
                     self.run_results.append(decorated_result)
 
                     if self.kafka:
@@ -491,6 +575,7 @@ class VQERunner(Runner):
             f'{len(self._failed)} of {len(selected)} molecules failed '
             f'(indices {self._failed}); {len(self.run_results)} results completed.'
         )
+
         if self._undelivered:
             msg = (
                 f'{len(self._undelivered)} of {len(self.run_results)} results failed to '
@@ -515,7 +600,14 @@ class VQERunner(Runner):
                 {
                     'Minimum Energy': str(round(result.vqe_result.minimum, 4)) + ' Hartree',
                     'Optimizer': result.vqe_result.initial_data.optimizer,
-                    'Iterations': len(result.vqe_result.iteration_list),
+                    'Evaluations': len(result.vqe_result.iteration_list),
+                    'Steps': _steps_count(result.vqe_result),
+                    'nfev': result.vqe_result.nfev,
+                    'nit': result.vqe_result.nit,
+                    'Stop reason': result.vqe_result.stop_reason,
+                    'Optimizer message': result.vqe_result.optimizer_message,
+                    'Minimum from evaluation': result.vqe_result.minimum_evaluation,
+                    'Budget hit': result.vqe_result.budget_hit,
                     'Ansatz Repetitions': result.vqe_result.initial_data.ansatz_reps,
                     'Basis set': result.basis_set,
                 }
@@ -542,6 +634,7 @@ class VQERunner(Runner):
             self.report_gen.add_convergence_plot(
                 result.vqe_result.iteration_list, result.molecule.symbols
             )
+
             self.report_gen.add_insight(
                 'Ansatz circuit for the molecule was generated in the project directory.',
                 'They often take too much space to display. See graph/ansatz and graph/ansatz_decomposed.',

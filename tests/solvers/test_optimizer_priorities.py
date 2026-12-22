@@ -13,11 +13,11 @@ from quantum_pipeline.solvers.optimizer_config import (
 
 
 class TestCOBYLAPriorities:
-    """How COBYLA maps max_iterations and convergence_threshold onto scipy options."""
+    """How COBYLA maps max_steps and convergence_threshold onto scipy options."""
 
-    def test_cobyla_max_iterations_only(self):
-        """Test COBYLA with only max_iterations specified."""
-        config = COBYLAConfig(max_iterations=20)
+    def test_cobyla_max_steps_only(self):
+        """Test COBYLA with only max_steps specified."""
+        config = COBYLAConfig(max_steps=20)
         options = config.get_options(num_parameters=10)
         minimize_tol = config.get_minimize_tol()
 
@@ -36,22 +36,22 @@ class TestCOBYLAPriorities:
     def test_cobyla_both_parameters_raises_error(self):
         """Test COBYLA raises error when both parameters are specified."""
         with pytest.raises(ValueError, match='mutually exclusive'):
-            COBYLAConfig(max_iterations=15, convergence_threshold=0.005)
+            COBYLAConfig(max_steps=15, convergence_threshold=0.005)
 
     def test_cobyla_both_via_convenience_function_raises_error(self):
         """Test that the convenience function raises error when both parameters are specified."""
         with pytest.raises(ValueError, match='mutually exclusive'):
             get_optimizer_configuration(
-                optimizer='COBYLA', max_iterations=25, convergence_threshold=0.02, num_parameters=8
+                optimizer='COBYLA', max_steps=25, convergence_threshold=0.02, num_parameters=8
             )
 
     @patch('quantum_pipeline.solvers.optimizer_config.logging.getLogger')
-    def test_cobyla_validation_warns_small_max_iterations(self, mock_logger):
-        """Test COBYLA validation warnings when max_iterations is too small."""
+    def test_cobyla_validation_warns_small_max_steps(self, mock_logger):
+        """Test COBYLA validation warnings when max_steps is too small."""
         mock_logger_instance = MagicMock()
         mock_logger.return_value = mock_logger_instance
 
-        config = COBYLAConfig(max_iterations=3)
+        config = COBYLAConfig(max_steps=3)
         config.logger = mock_logger_instance
         config.validate_parameters(num_parameters=10)
 
@@ -63,22 +63,22 @@ class TestCOBYLAPriorities:
 
     @patch('quantum_pipeline.solvers.optimizer_config.logging.getLogger')
     def test_cobyla_no_warning_sufficient_iterations(self, mock_logger):
-        """Test COBYLA doesn't warn when max_iterations is sufficient."""
+        """Test COBYLA doesn't warn when max_steps is sufficient."""
         mock_logger_instance = MagicMock()
         mock_logger.return_value = mock_logger_instance
 
-        config = COBYLAConfig(max_iterations=20)
+        config = COBYLAConfig(max_steps=20)
         config.logger = mock_logger_instance
         config.validate_parameters(num_parameters=10)
 
         # Should not warn because 20 >= (10 + 2)
         mock_logger_instance.warning.assert_not_called()
 
-    def test_cobyla_realistic_scenario_max_iterations(self):
-        """Test COBYLA with realistic VQE parameters using max_iterations."""
+    def test_cobyla_realistic_scenario_max_steps(self):
+        """Test COBYLA with realistic VQE parameters using max_steps."""
         options, minimize_tol = get_optimizer_configuration(
             optimizer='COBYLA',
-            max_iterations=50,
+            max_steps=50,
             num_parameters=160,  # Typical VQE parameter count
         )
 
@@ -100,11 +100,11 @@ class TestCOBYLAPriorities:
 
 
 class TestLBFGSBPriorities:
-    """How L-BFGS-B maps max_iterations and convergence_threshold onto scipy options."""
+    """How L-BFGS-B maps max_steps and convergence_threshold onto scipy options."""
 
-    def test_lbfgsb_max_iterations_only(self):
-        """Test L-BFGS-B with only max_iterations specified."""
-        config = LBFGSBConfig(max_iterations=30)
+    def test_lbfgsb_max_steps_only(self):
+        """Test L-BFGS-B with only max_steps specified."""
+        config = LBFGSBConfig(max_steps=30)
         options = config.get_options(num_parameters=10)
         minimize_tol = config.get_minimize_tol()
 
@@ -128,25 +128,25 @@ class TestLBFGSBPriorities:
     def test_lbfgsb_both_parameters_raises_error(self):
         """Test L-BFGS-B raises error when both parameters are specified."""
         with pytest.raises(ValueError, match='mutually exclusive'):
-            LBFGSBConfig(max_iterations=40, convergence_threshold=0.01)
+            LBFGSBConfig(max_steps=40, convergence_threshold=0.01)
 
     def test_lbfgsb_both_via_convenience_function_raises_error(self):
         """Test that the convenience function raises error when both parameters are specified."""
         with pytest.raises(ValueError, match='mutually exclusive'):
             get_optimizer_configuration(
                 optimizer='L-BFGS-B',
-                max_iterations=100,
+                max_steps=100,
                 convergence_threshold=0.001,
                 num_parameters=50,
             )
 
     @patch('quantum_pipeline.solvers.optimizer_config.logging.getLogger')
-    def test_lbfgsb_validation_invalid_max_iterations(self, mock_logger):
-        """Test L-BFGS-B warns for invalid max_iterations."""
+    def test_lbfgsb_validation_invalid_max_steps(self, mock_logger):
+        """Test L-BFGS-B warns for invalid max_steps."""
         mock_logger_instance = MagicMock()
         mock_logger.return_value = mock_logger_instance
 
-        config = LBFGSBConfig(max_iterations=0)
+        config = LBFGSBConfig(max_steps=0)
         config.logger = mock_logger_instance
         config.validate_parameters(num_parameters=10)
 
@@ -154,10 +154,10 @@ class TestLBFGSBPriorities:
         warning_msg = mock_logger_instance.warning.call_args[0][0]
         assert 'should be >= 1' in warning_msg
 
-    def test_lbfgsb_realistic_scenario_max_iterations(self):
-        """Test L-BFGS-B with realistic VQE parameters using max_iterations."""
+    def test_lbfgsb_realistic_scenario_max_steps(self):
+        """Test L-BFGS-B with realistic VQE parameters using max_steps."""
         options, minimize_tol = get_optimizer_configuration(
-            optimizer='L-BFGS-B', max_iterations=200, num_parameters=160
+            optimizer='L-BFGS-B', max_steps=200, num_parameters=160
         )
 
         assert options['maxiter'] == 200
@@ -190,16 +190,16 @@ class TestOptimizerPriorityIntegration:
             ('L-BFGS-B', 100),
         ],
     )
-    def test_max_iterations_only(self, optimizer, max_iter):
-        """Test that max_iterations is properly configured for all optimizers."""
+    def test_max_steps_only(self, optimizer, max_iter):
+        """Test that max_steps is properly configured for all optimizers."""
         options, minimize_tol = get_optimizer_configuration(
-            optimizer=optimizer, max_iterations=max_iter, num_parameters=20
+            optimizer=optimizer, max_steps=max_iter, num_parameters=20
         )
 
         assert options['maxiter'] == max_iter
 
         if optimizer == 'COBYLA':
-            # COBYLA doesn't set tolerance when using max_iterations
+            # COBYLA is not pinned: under a step budget there is no tol at all
             assert minimize_tol is None
         elif optimizer == 'L-BFGS-B':
             # L-BFGS-B sets tight tolerances to prevent premature convergence
@@ -235,10 +235,10 @@ class TestOptimizerPriorityIntegration:
 
     def test_mutually_exclusive_behavior(self):
         """Test and document the mutually exclusive behavior."""
-        # max_iterations and convergence_threshold are mutually exclusive
+        # max_steps and convergence_threshold are mutually exclusive
 
         cobyla_options, cobyla_tol = get_optimizer_configuration(
-            optimizer='COBYLA', max_iterations=25, num_parameters=10
+            optimizer='COBYLA', max_steps=25, num_parameters=10
         )
         assert cobyla_options['maxiter'] == 25
         assert cobyla_tol is None
@@ -250,7 +250,7 @@ class TestOptimizerPriorityIntegration:
         assert cobyla_tol == 0.02
 
         lbfgsb_options, _lbfgsb_tol = get_optimizer_configuration(
-            optimizer='L-BFGS-B', max_iterations=100, num_parameters=50
+            optimizer='L-BFGS-B', max_steps=100, num_parameters=50
         )
         assert lbfgsb_options['maxiter'] == 100
         assert lbfgsb_options['ftol'] == 1e-15
@@ -266,7 +266,7 @@ class TestOptimizerPriorityIntegration:
     def test_edge_cases_mutually_exclusive(self):
         """Test edge cases with mutually exclusive parameters."""
         options, minimize_tol = get_optimizer_configuration(
-            optimizer='COBYLA', max_iterations=2, num_parameters=5
+            optimizer='COBYLA', max_steps=2, num_parameters=5
         )
         assert options['maxiter'] == 2
         assert minimize_tol is None
@@ -283,7 +283,7 @@ class TestOptimizerPriorityIntegration:
 
         # Scenario 1: Quick exploratory run with iteration limit
         options, minimize_tol = get_optimizer_configuration(
-            optimizer='COBYLA', max_iterations=10, num_parameters=40
+            optimizer='COBYLA', max_steps=10, num_parameters=40
         )
         assert options['maxiter'] == 10
         assert minimize_tol is None
@@ -313,9 +313,9 @@ class TestOptimizerPriorityIntegration:
         assert no_params_options['maxiter'] == 15000  # Default
         assert no_params_tol is None
 
-        # max_iterations only - should use specified value, no tolerance overrides
+        # max_steps only - should use specified value, no tolerance overrides
         max_iter_options, max_iter_tol = get_optimizer_configuration(
-            optimizer='L-BFGS-B', max_iterations=50, num_parameters=10
+            optimizer='L-BFGS-B', max_steps=50, num_parameters=10
         )
         assert max_iter_options['maxiter'] == 50
         assert max_iter_options['ftol'] == 1e-15
@@ -335,7 +335,7 @@ class TestOptimizerPriorityIntegration:
 
         # Example 1: "Stop after exactly 20 iterations"
         options, tol = get_optimizer_configuration(
-            optimizer='COBYLA', max_iterations=20, num_parameters=10
+            optimizer='COBYLA', max_steps=20, num_parameters=10
         )
         assert options['maxiter'] == 20
         assert tol is None

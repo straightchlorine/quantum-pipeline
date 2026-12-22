@@ -34,30 +34,30 @@ class TestArgparserVQEIntegration:
             noise=None,
         )
 
-    def test_argparser_to_vqe_max_iterations_only(self, sample_hamiltonian, mock_backend_config):
-        """Test max_iterations flow from argparser to VQE solver."""
+    def test_argparser_to_vqe_max_steps_only(self, sample_hamiltonian, mock_backend_config):
+        """Test max_steps flow from argparser to VQE solver."""
         parser = QuantumPipelineArgParser()
         config_manager = ConfigurationManager()
 
-        test_args = ['--file', 'molecule.json', '--max-iterations', '5']
+        test_args = ['--file', 'molecule.json', '--max-steps', '5']
 
         with patch('sys.argv', ['quantum_pipeline.py', *test_args]):
             args = parser.parser.parse_args(test_args)
             config = config_manager.get_config(args)
 
-        assert config['max_iterations'] == 5
+        assert config['max_steps'] == 5
         assert config['convergence'] is False
 
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=config['max_iterations'],
+            max_steps=config['max_steps'],
             convergence_threshold=config['threshold'] if config['convergence'] else None,
             optimizer=config['optimizer'],
             ansatz_reps=2,
         )
 
-        assert solver.max_iterations == 5
+        assert solver.max_steps == 5
         assert solver.convergence_threshold is None
         assert solver.optimizer == 'L-BFGS-B'  # Default
 
@@ -72,32 +72,32 @@ class TestArgparserVQEIntegration:
             args = parser.parser.parse_args(test_args)
             config = config_manager.get_config(args)
 
-        assert config['max_iterations'] == 100  # Default
+        assert config['max_steps'] is None  # absent: convergence mode takes no step cap
         assert config['convergence'] is True
         assert config['threshold'] == 1e-8
 
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=config['max_iterations'],
+            max_steps=config['max_steps'],
             convergence_threshold=config['threshold'] if config['convergence'] else None,
             optimizer=config['optimizer'],
             ansatz_reps=2,
         )
 
-        assert solver.max_iterations == 100
+        assert solver.max_steps is None
         assert solver.convergence_threshold == 1e-8
         assert solver.optimizer == 'L-BFGS-B'
 
     def test_argparser_to_vqe_both_specified(self, sample_hamiltonian, mock_backend_config):
-        """Test both max_iterations and convergence from argparser to VQE solver."""
+        """Test both max_steps and convergence from argparser to VQE solver."""
         parser = QuantumPipelineArgParser()
         config_manager = ConfigurationManager()
 
         test_args = [
             '--file',
             'molecule.json',
-            '--max-iterations',
+            '--max-steps',
             '3',
             '--convergence',
             '--threshold',
@@ -110,7 +110,7 @@ class TestArgparserVQEIntegration:
             args = parser.parser.parse_args(test_args)
             config = config_manager.get_config(args)
 
-        assert config['max_iterations'] == 3
+        assert config['max_steps'] == 3
         assert config['convergence'] is True
         assert config['threshold'] == 1e-6
         assert config['optimizer'] == 'COBYLA'
@@ -118,17 +118,17 @@ class TestArgparserVQEIntegration:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=config['max_iterations'],
+            max_steps=config['max_steps'],
             convergence_threshold=config['threshold'] if config['convergence'] else None,
             optimizer=config['optimizer'],
             ansatz_reps=2,
         )
 
-        assert solver.max_iterations == 3
+        assert solver.max_steps == 3
         assert solver.convergence_threshold == 1e-6
         assert solver.optimizer == 'COBYLA'
 
-        both_specified = solver.convergence_threshold and solver.max_iterations
+        both_specified = solver.convergence_threshold and solver.max_steps
         assert both_specified, 'Both parameters should be specified'
 
     def test_argparser_edge_cases_to_vqe(self, sample_hamiltonian, mock_backend_config):
@@ -137,9 +137,9 @@ class TestArgparserVQEIntegration:
         config_manager = ConfigurationManager()
 
         test_cases = [
-            (['--file', 'molecule.json', '--max-iterations', '1'], 1, None),
-            (['--file', 'molecule.json', '--convergence', '--threshold', '0'], 100, 0.0),
-            (['--file', 'molecule.json', '--convergence', '--threshold', '1e-20'], 100, 1e-20),
+            (['--file', 'molecule.json', '--max-steps', '1'], 1, None),
+            (['--file', 'molecule.json', '--convergence', '--threshold', '0'], None, 0.0),
+            (['--file', 'molecule.json', '--convergence', '--threshold', '1e-20'], None, 1e-20),
         ]
 
         for test_args, expected_max_iter, expected_threshold in test_cases:
@@ -150,7 +150,7 @@ class TestArgparserVQEIntegration:
             solver = VQESolver(
                 qubit_op=sample_hamiltonian,
                 backend_config=mock_backend_config,
-                max_iterations=config['max_iterations'],
+                max_steps=config['max_steps'],
                 convergence_threshold=config['threshold']
                 if config.get('convergence', False)
                 else None,
@@ -158,7 +158,7 @@ class TestArgparserVQEIntegration:
                 ansatz_reps=2,
             )
 
-            assert solver.max_iterations == expected_max_iter
+            assert solver.max_steps == expected_max_iter
             if expected_threshold is None:
                 assert solver.convergence_threshold is None
             else:
@@ -171,7 +171,7 @@ class TestArgparserVQEIntegration:
         parser = QuantumPipelineArgParser()
         config_manager = ConfigurationManager()
 
-        test_args = ['--file', 'molecule.json', '--max-iterations', '5', '--optimizer', 'L-BFGS-B']
+        test_args = ['--file', 'molecule.json', '--max-steps', '5', '--optimizer', 'L-BFGS-B']
 
         with patch('sys.argv', ['quantum_pipeline.py', *test_args]):
             args = parser.parser.parse_args(test_args)
@@ -180,13 +180,13 @@ class TestArgparserVQEIntegration:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=config['max_iterations'],
+            max_steps=config['max_steps'],
             convergence_threshold=None,
             optimizer=config['optimizer'],
             ansatz_reps=2,
         )
 
-        should_disable_convergence = solver.optimizer == 'L-BFGS-B' and solver.max_iterations
+        should_disable_convergence = solver.optimizer == 'L-BFGS-B' and solver.max_steps
         assert should_disable_convergence, 'L-BFGS-B should disable default convergence criteria'
 
     def test_invalid_optimizer_handling(self):
@@ -203,13 +203,13 @@ class TestArgparserVQEIntegration:
         parser = QuantumPipelineArgParser()
         config_manager = ConfigurationManager()
 
-        original_values = {'max_iterations': 42, 'threshold': 1.5e-7, 'optimizer': 'SLSQP'}
+        original_values = {'max_steps': 42, 'threshold': 1.5e-7, 'optimizer': 'SLSQP'}
 
         test_args = [
             '--file',
             'molecule.json',
-            '--max-iterations',
-            str(original_values['max_iterations']),
+            '--max-steps',
+            str(original_values['max_steps']),
             '--convergence',
             '--threshold',
             str(original_values['threshold']),
@@ -221,7 +221,7 @@ class TestArgparserVQEIntegration:
             args = parser.parser.parse_args(test_args)
             config = config_manager.get_config(args)
 
-        assert config['max_iterations'] == original_values['max_iterations']
+        assert config['max_steps'] == original_values['max_steps']
         assert config['threshold'] == original_values['threshold']
         assert config['optimizer'] == original_values['optimizer']
         assert config['convergence'] is True
@@ -229,13 +229,13 @@ class TestArgparserVQEIntegration:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=config['max_iterations'],
+            max_steps=config['max_steps'],
             convergence_threshold=config['threshold'] if config['convergence'] else None,
             optimizer=config['optimizer'],
             ansatz_reps=2,
         )
 
-        assert solver.max_iterations == original_values['max_iterations']
+        assert solver.max_steps == original_values['max_steps']
         assert solver.convergence_threshold == original_values['threshold']
         assert solver.optimizer == original_values['optimizer']
 
@@ -248,10 +248,8 @@ class TestInputValidationRobustness:
         parser = QuantumPipelineArgParser()
 
         large_value = str(sys.maxsize)
-        args = parser.parser.parse_args(
-            ['--file', 'molecule.json', '--max-iterations', large_value]
-        )
-        assert args.max_iterations == sys.maxsize
+        args = parser.parser.parse_args(['--file', 'molecule.json', '--max-steps', large_value])
+        assert args.max_steps == sys.maxsize
 
         small_threshold = '1e-300'
         args = parser.parser.parse_args(
@@ -277,13 +275,13 @@ class TestInputValidationRobustness:
         parser = QuantumPipelineArgParser()
         config_manager = ConfigurationManager()
 
-        test_args = ['--file', 'molecule.json', '--max-iterations', '10', '--threshold', '1e-6']
+        test_args = ['--file', 'molecule.json', '--max-steps', '10', '--threshold', '1e-6']
 
         with patch('sys.argv', ['quantum_pipeline.py', *test_args]):
             args = parser.parser.parse_args(test_args)
             config = config_manager.get_config(args)
 
-        assert isinstance(config['max_iterations'], int)
+        assert isinstance(config['max_steps'], int)
         assert isinstance(config['threshold'], float)
         assert isinstance(config['optimizer'], str)
         assert isinstance(config['convergence'], bool)
@@ -299,7 +297,10 @@ class TestInputValidationRobustness:
             args = parser.parser.parse_args(test_args)
             config = config_manager.get_config(args)
 
-        assert isinstance(config['max_iterations'], int)
+        # step flags are absent by default (cli applies DEFAULTS['max_steps']); the ceiling is set
+        assert config['max_steps'] is None
+        assert config['max_iterations'] is None
+        assert isinstance(config['max_evaluations'], int)
         assert isinstance(config['threshold'], float)
         assert isinstance(config['optimizer'], str)
         assert isinstance(config['convergence'], bool)

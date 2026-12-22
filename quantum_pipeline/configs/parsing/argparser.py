@@ -7,7 +7,7 @@ from quantum_pipeline.configs import settings
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.parsing.configuration_manager import ConfigurationManager
 from quantum_pipeline.utils.dir import ensure_dir_exists
-from quantum_pipeline.utils.logger import get_logger
+from quantum_pipeline.utils.logger import get_logger, set_log_level
 
 
 class QuantumPipelineArgParser:
@@ -56,7 +56,7 @@ class QuantumPipelineArgParser:
         )
         self.parser.add_argument(
             '--molecule-index',
-            type=int,
+            type=self.non_negative_int,
             default=None,
             help='Process only the molecule at this 0-based index in the data file. '
             'If not set, all molecules are processed.',
@@ -93,7 +93,7 @@ class QuantumPipelineArgParser:
         )
         sim_group.add_argument(
             '--min-qubits',
-            type=int,
+            type=self.positive_int,
             default=DEFAULTS['backend']['min_qubits'],
             help='Minimum number of qubits required for the backend',
         )
@@ -117,19 +117,19 @@ class QuantumPipelineArgParser:
         )
         kafka_group.add_argument(
             '--retries',
-            type=str,
+            type=self.positive_int,
             default=DEFAULTS['kafka']['retries'],
             help='Number of attempts to send message to kafka',
         )
         kafka_group.add_argument(
             '--retry-delay',
-            type=str,
+            type=self.non_negative_int,
             default=DEFAULTS['kafka']['retry_delay'],
-            help='Number of attempts to send message to kafka',
+            help='Seconds to wait between attempts to send message to kafka',
         )
         kafka_group.add_argument(
             '--internal-retries',
-            type=int,
+            type=self.non_negative_int,
             default=DEFAULTS['kafka']['internal_retries'],
             help='Number of attempts kafka should attempt automatically (introduces risk of duplicate entries)',
         )
@@ -141,18 +141,31 @@ class QuantumPipelineArgParser:
         )
         kafka_group.add_argument(
             '--timeout',
-            type=int,
+            type=self.positive_int,
             default=DEFAULTS['kafka']['timeout'],
             help='Number of seconds required for producer to consider request as failed',
         )
 
     def _add_vqe_parameters(self):
         vqe_group = self.parser.add_argument_group('VQE Parameters')
+        # default=None marks the flag as absent; configs.budget supplies the default.
+        vqe_group.add_argument(
+            '--max-steps',
+            type=self.positive_int,
+            default=None,
+            help=(
+                f'Maximum optimiser steps (scipy maxiter), default {DEFAULTS["max_steps"]}; '
+                'for COBYLA scipy counts objective calls here, so N steps means N calls. '
+                'A run that ends on the last allowed step may be reported as a budget hit; '
+                'success wins when scipy reports convergence. --convergence ignores this flag.'
+            ),
+        )
+
         vqe_group.add_argument(
             '--max-iterations',
             type=self.positive_int,
-            default=DEFAULTS['max_iterations'],
-            help='Maximum number of VQE iterations',
+            default=None,
+            help='DEPRECATED alias for --max-steps; cannot be combined with it.',
         )
 
         vqe_group.add_argument(
@@ -160,10 +173,10 @@ class QuantumPipelineArgParser:
             type=self.positive_int,
             default=DEFAULTS['max_evaluations'],
             help=(
-                'Hard ceiling on energy evaluations; also bounds --max-iterations when both '
-                "apply (the smaller wins). Under --convergence it is the pipeline's own bound, "
-                'since optimiser steps alone cost one evaluation per parameter on the '
-                'finite-difference lanes.'
+                'Ceiling on objective calls (scipy maxfun), independent of --max-steps. '
+                'A gradient-based optimiser spends several calls per step, and num_parameters + 1 '
+                'of them without an analytic gradient. Under --convergence it is the '
+                f"pipeline's own bound. Default: {DEFAULTS['max_evaluations']}."
             ),
         )
 
@@ -188,9 +201,10 @@ class QuantumPipelineArgParser:
         )
         vqe_group.add_argument(
             '--seed',
-            type=int,
+            type=self.non_negative_int,
             default=DEFAULTS['seed'],
-            help='Random seed for reproducible parameter initialization (default: None for random)',
+            help='Random seed (non-negative integer) for reproducible parameter initialization '
+            '(default: None for random)',
         )
         vqe_group.add_argument(
             '--init-strategy',
@@ -216,6 +230,11 @@ class QuantumPipelineArgParser:
     def positive_int(self, value):
         if int(value) <= 0:
             raise argparse.ArgumentTypeError(f'{value} is not a positive integer')
+        return int(value)
+
+    def non_negative_int(self, value):
+        if int(value) < 0:
+            raise argparse.ArgumentTypeError(f'{value} is not a non-negative integer')
         return int(value)
 
     def shots(self, shots):
@@ -311,7 +330,7 @@ class QuantumPipelineArgParser:
         )
         perf_group.add_argument(
             '--performance-interval',
-            type=int,
+            type=self.positive_int,
             default=30,
             help='Performance metrics collection interval in seconds (default: 30)',
         )
@@ -419,7 +438,8 @@ class QuantumPipelineArgParser:
         )
 
     def _validate_args(self, args: argparse.Namespace) -> None:
-        settings.LOG_LEVEL = getattr(logging, args.log_level)
+        # Every logger of the package, including those made at import, follows the flag.
+        set_log_level(getattr(logging, args.log_level))
 
         if args.dump and args.load:
             self.parser.error('--dump and --load cannot be used together.')

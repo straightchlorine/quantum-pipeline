@@ -90,7 +90,7 @@ class TestConfigParsingIntegration:
         test_args = [
             '--file',
             molecule_file,
-            '--max-iterations',
+            '--max-steps',
             '5',
             '--optimizer',
             'COBYLA',
@@ -102,11 +102,11 @@ class TestConfigParsingIntegration:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=config['backend_config'],
-            max_iterations=config['max_iterations'],
+            max_steps=config['max_steps'],
             optimizer=config['optimizer'],
             ansatz_reps=2,
         )
-        assert solver.max_iterations == 5
+        assert solver.max_steps == 5
         assert solver.optimizer == 'COBYLA'
 
 
@@ -179,7 +179,7 @@ class TestSolverWiringIntegration:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=backend_config,
-            max_iterations=10,
+            max_steps=10,
             optimizer=optimizer,
             ansatz_reps=2,
         )
@@ -189,12 +189,12 @@ class TestSolverWiringIntegration:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=backend_config,
-            max_iterations=20,
+            max_steps=20,
             convergence_threshold=1e-8,
             ansatz_reps=2,
         )
         assert solver.convergence_threshold == 1e-8
-        assert solver.max_iterations == 20
+        assert solver.max_steps == 20
 
 
 @pytest.mark.integration
@@ -283,7 +283,7 @@ class TestEndToEndWiring:
         test_args = [
             '--file',
             molecule_file,
-            '--max-iterations',
+            '--max-steps',
             '3',
             '--optimizer',
             'COBYLA',
@@ -302,12 +302,12 @@ class TestEndToEndWiring:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=config['backend_config'],
-            max_iterations=config['max_iterations'],
+            max_steps=config['max_steps'],
             optimizer=config['optimizer'],
             ansatz_reps=2,
         )
 
-        assert solver.max_iterations == 3
+        assert solver.max_steps == 3
         assert solver.optimizer == 'COBYLA'
         assert solver.backend_config.local is True
 

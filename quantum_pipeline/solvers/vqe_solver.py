@@ -1,5 +1,9 @@
 """VQE solver: classical optimization loop over a parameterised ansatz to minimize <H>."""
 
+import time
+from collections.abc import Callable, Sequence
+from typing import Any
+
 import numpy as np
 from qiskit.circuit.library import EfficientSU2, ExcitationPreserving, RealAmplitudes
 from qiskit.quantum_info import Statevector, state_fidelity
@@ -8,7 +12,7 @@ from qiskit_aer.backends.aer_simulator import AerBackend
 from qiskit_aer.primitives import EstimatorV2 as AerEstimatorV2
 from qiskit_algorithms.gradients import ReverseEstimatorGradient
 from qiskit_ibm_runtime import EstimatorV2, Session
-from scipy.optimize import minimize
+from scipy.optimize import OptimizeResult, minimize
 
 from quantum_pipeline.circuits import HFData, build_hf_initial_state
 from quantum_pipeline.configs.constants import (
@@ -21,11 +25,23 @@ from quantum_pipeline.configs.constants import (
     HF_PRE_OPT_ATTEMPTS,
     HF_PRE_OPT_MAXITER,
 )
+from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.mappers.mapper import Mapper
-from quantum_pipeline.solvers.optimizer_config import get_optimizer_configuration
+from quantum_pipeline.solvers.optimizer_config import (
+    STEP_LIMIT_COUNTS_CALLS,
+    get_optimizer_configuration,
+    step_limit,
+)
 from quantum_pipeline.solvers.solver import Solver
 from quantum_pipeline.structures.vqe_observation import (
+    ITERATION_KIND_EVALUATION,
+    ITERATION_KIND_STEP,
+    STOP_REASON_CALLBACK_STOP,
+    STOP_REASON_CONVERGED,
+    STOP_REASON_MAX_EVALUATIONS,
+    STOP_REASON_MAX_STEPS,
+    STOP_REASON_OPTIMIZER_STOPPED,
     VQEInitialData,
     VQEProcess,
     VQEResult,
@@ -43,11 +59,16 @@ class MaxFunctionEvalsReachedError(Exception):
         self.best_energy = best_energy
 
 
+# max_steps=None means "no step cap" (convergence mode)
+# since that's so - None cannot also mean "not given", such case is marked by a sentinel
+_UNSET: Any = object()
+
+
 class InvalidSolverConfigError(ValueError):
     """A combination of flags that cannot produce a correct number, detected before any compute.
 
-    Distinct from a compute failure so VQERunner's per-molecule catch-all can re-raise it: the
-    condition is identical for every molecule, so continuing would waste the batch.
+    It's distinct from a compute failure so VQERunner's per-molecule catch-all
+    re-raises it: condition is identical for every molecule - continuing wastes the batch.
     """
 
 
@@ -56,7 +77,8 @@ class VQESolver(Solver):
         self,
         qubit_op,
         backend_config: BackendConfig,
-        max_iterations: int | None = 50,
+        *,
+        max_steps: int | None = _UNSET,
         optimizer: str = 'COBYLA',
         ansatz_reps: int = 3,
         ansatz_type: str = 'EfficientSU2',
@@ -69,26 +91,82 @@ class VQESolver(Solver):
         hf_data: HFData | None = None,
         mapper: Mapper | None = None,
         max_evaluations: int | None = None,
+        step_callbacks: Sequence[Callable[[VQEProcess], None]] | None = None,
     ) -> None:
+        """Build a solver.
+
+        Everything after `backend_config` is keyword-only: an old positional call that meant
+        evaluations by its third argument now fails instead of meaning steps.
+
+        Args:
+            max_steps: Optimiser step budget: the run records at most this many steps (for COBYLA
+                it caps objective calls, and for TNC the solver enforces it). None means no step
+                cap, which convergence mode needs. Absent: no cap under `convergence_threshold`,
+                else DEFAULTS['max_steps'].
+            max_evaluations: Objective-call budget (scipy `maxfun`), enforced by the solver's own
+                guard. None means unbounded; the CLI supplies its default.
+            step_callbacks: Callables called with each new step row (index 1 onwards; the x0 row
+                is built inside an objective call and does not fire them). One that raises
+                StopIteration ends the run with `stop_reason == STOP_REASON_CALLBACK_STOP`.
+        """
         super().__init__()
+        if max_steps is _UNSET:
+            max_steps = None if convergence_threshold is not None else DEFAULTS['max_steps']
+
         self.qubit_op = qubit_op
         self.ansatz_reps = ansatz_reps
         self.ansatz_type = ansatz_type
+
         self.optimizer = optimizer
-        self.max_iterations = max_iterations
+        self.max_steps = max_steps
         self.max_evaluations = max_evaluations
         self.seed = seed
-        self.digits_iter = len(str(max_iterations))
+
+        # log padding, since magnitude differs
+        self.step_digits = len(str(max_steps))
+        self.eval_digits = len(str(max_evaluations))
+
         self.default_shots = default_shots
         self.no_analytic = no_analytic
         self.backend_config = backend_config
         self.vqe_process: list[VQEProcess] = []
+
         # One gradient object per solver.
-        # It caches the unrolled ansatz per circuit, so a fresh object per objective
-        # call would re-translate the circuit every time.
+        # It expands the ansatz' parameter gates into the invidual instructions its
+        # backward sweep walks (unrolls) and caches this per circuit.
+        # One scipy energy evaluation per angle set within the same circuit (objective call)
+        # would redo that expansion each time.
         # The Aer and IBMQ paths never use it.
         self._gradient = ReverseEstimatorGradient()
-        self.current_iter = 1
+
+        # Objective calls made so far plus one, so the next row's index.
+        self.current_evaluation = 1
+
+        # Accepted optimiser steps, advanced by the scipy callback.
+        self.current_step = 0
+        self.step_callbacks: list[Callable[[VQEProcess], None]] = list(step_callbacks or [])
+
+        # One row per accepted optimiser step, index 0 = x0.
+        # These rows stay out of vqe_process (one row per objective call), since
+        # Airflow dedupes iteration_list on iteration_step.
+        self.step_process: list[VQEProcess] = []
+        self._minimize_t0: float | None = None
+        self._x0: np.ndarray | None = None
+
+        # Exact-x index into vqe_process.
+        # With finite differences the accepted x can sit many evaluations behind the callback,
+        # in such case a window over recent rows would miss it.
+        self._evaluations_by_x: dict[bytes, VQEProcess] = {}
+        self._logged_unmatched_step = False
+
+        # scipy callbacks seen so far; trust-constr's first one is x0, not a step.
+        self._callbacks_seen = 0
+
+        # A step callback (or the TNC step budget) asked scipy to stop.
+        # _budget_stop manages that, not a callback stop.
+        self._stop_requested = False
+        self._budget_stop = False
+
         self.convergence_threshold = convergence_threshold
         self.optimization_level = optimization_level
         self.init_strategy = init_strategy
@@ -179,6 +257,7 @@ class VQESolver(Solver):
                     'Without an HF initial state the circuit starts in the 0-electron sector '
                     'and cannot reach the molecular ground state at any reps.'
                 )
+
             hf_state = build_hf_initial_state(self.hf_data, self.mapper)
             return ExcitationPreserving(
                 n_qubits, reps=self.ansatz_reps, entanglement='full', initial_state=hf_state
@@ -188,10 +267,12 @@ class VQESolver(Solver):
             'EfficientSU2': lambda: EfficientSU2(n_qubits, reps=self.ansatz_reps),
             'RealAmplitudes': lambda: RealAmplitudes(n_qubits, reps=self.ansatz_reps),
         }
+
         if self.ansatz_type not in ansatze:
             self.logger.warning(
                 'Unknown ansatz_type %r, falling back to EfficientSU2', self.ansatz_type
             )
+
         return ansatze.get(self.ansatz_type, ansatze['EfficientSU2'])()
 
     def _compute_hf_initial_parameters(self, ansatz):
@@ -204,6 +285,7 @@ class VQESolver(Solver):
         """
         if self.hf_data is None or self.mapper is None:
             raise ValueError('HF data and mapper must be provided for HF parameter computation')
+
         hf_circuit = build_hf_initial_state(self.hf_data, self.mapper)
         target_sv = Statevector(hf_circuit)
 
@@ -225,6 +307,7 @@ class VQESolver(Solver):
             res = minimize(
                 neg_fidelity, x0, method='COBYLA', options={'maxiter': HF_PRE_OPT_MAXITER}
             )
+
             fid = -res.fun
             if fid > best_fid:
                 best_fid = fid
@@ -257,12 +340,14 @@ class VQESolver(Solver):
             sigma = EP_HF_INIT_JITTER if self.init_strategy == 'hf' else EP_INIT_JITTER
             self.effective_init_strategy = 'hf' if self.init_strategy == 'hf' else 'random'
             rng = np.random.default_rng(self.seed if self.seed is not None else 0)
+
             self.logger.info(
                 'ExcitationPreserving: HF reference state plus N(0, %s) parameter jitter, '
                 'recorded as %s',
                 sigma,
                 self.effective_init_strategy,
             )
+
             return sigma * rng.standard_normal(param_num)
 
         self.effective_init_strategy = 'random'
@@ -272,6 +357,7 @@ class VQESolver(Solver):
                 params = self._compute_hf_initial_parameters(ansatz)
                 self.effective_init_strategy = 'hf'
                 return params
+
             self.logger.warning(
                 'HF init strategy requested but no HF data/mapper available, '
                 'falling back to random'
@@ -282,6 +368,7 @@ class VQESolver(Solver):
             self.logger.info(f'Using seed {self.seed} for parameter initialization')
         else:
             rng = np.random.default_rng()
+
         return 2 * np.pi * rng.random(param_num)
 
     @property
@@ -306,77 +393,294 @@ class VQESolver(Solver):
         """
         return min(self.vqe_process, key=lambda p: p.result)
 
-    def _make_truncated_result(self, best_energy, best_params, elapsed) -> VQEResult:
-        """Build a VQEResult from the best observed state after early termination."""
+    def _classify_stop(
+        self, success: bool, step_cap: int | None, evaluation_cap: int | None
+    ) -> str:
+        """Name why the run ended, as one STOP_REASON_* value.
+
+        Decided from the counters and the optimiser's success flag, never from its message: the
+        text differs by optimiser and release. A stop the package asked for wins, then success
+        (the optimiser's own test passed, even if it passed exactly on a cap), then the first
+        limit the counters show was reached. A failure at no limit is the optimiser's own stop.
+        The step limit is named before the evaluation limit when one step spends both.
+
+        Args:
+            success: The optimiser's flag, already false after a stop the package requested.
+            step_cap: The step limit in recorded steps (objective calls for COBYLA), or None.
+            evaluation_cap: The evaluation limit the optimiser or the solver was given, or None.
+        """
+        if self._stop_requested:
+            return STOP_REASON_MAX_STEPS if self._budget_stop else STOP_REASON_CALLBACK_STOP
+        if success:
+            return STOP_REASON_CONVERGED
+
+        evaluations = self.current_evaluation - 1
+        steps = evaluations if self.optimizer in STEP_LIMIT_COUNTS_CALLS else self.current_step
+        if step_cap is not None and steps >= step_cap:
+            return STOP_REASON_MAX_STEPS
+        if evaluation_cap is not None and evaluations >= evaluation_cap:
+            return STOP_REASON_MAX_EVALUATIONS
+        return STOP_REASON_OPTIMIZER_STOPPED
+
+    def _build_result(
+        self,
+        stop_reason: str,
+        success: bool,
+        elapsed: float,
+        res: OptimizeResult | None = None,
+    ) -> VQEResult:
+        """Build the VQEResult of every exit path, so a field means one thing on all of them.
+
+        nfev and nit are the run's own counts (evaluation rows, recorded steps), not scipy's.
+        The minimum is the best evaluation row, which after an evaluation limit can belong to the
+        unfinished step; `minimum_evaluation` says which row. `res` is the optimiser's result
+        when it returned one, and is only read for its message and, with no rows, its minimum.
+        """
+        minimum_evaluation: int | None = None
+        if self.vqe_process:
+            best = self._best_step()
+            minimum, parameters = float(best.result), best.parameters
+            minimum_evaluation = best.iteration
+        elif res is not None:
+            # only a patched minimize returns without calling the objective
+            minimum, parameters = res.fun, res.x
+        else:
+            raise RuntimeError('Optimization produced no evaluation (minimize did not run).')
+
+        message = getattr(res, 'message', None)
         return VQEResult(
             initial_data=self.init_data,
             iteration_list=self.vqe_process,
-            minimum=np.float64(best_energy),
-            optimal_parameters=best_params,
-            maxcv=None,
+            minimum=np.float64(minimum),
+            optimal_parameters=parameters,
+            maxcv=getattr(res, 'maxcv', None),
             minimization_time=np.float64(elapsed),
             nuclear_repulsion_energy=self._nuclear_repulsion,
-            success=False,
+            success=success,
+            nfev=self.current_evaluation - 1,
+            nit=self.current_step,
+            stop_reason=stop_reason,
+            step_list=self.step_process,
+            budget_hit=stop_reason in (STOP_REASON_MAX_STEPS, STOP_REASON_MAX_EVALUATIONS),
+            optimizer_message=None if message is None else str(message),
+            minimum_evaluation=minimum_evaluation,
         )
-
-    def _evaluation_limit(self) -> int | None:
-        """Smaller of the configured budgets, or None when neither is set."""
-        limits = [v for v in (self.max_iterations, self.max_evaluations) if v is not None]
-        return min(limits) if limits else None
 
     def _enforce_eval_limit(self) -> None:
         """Raise MaxFunctionEvalsReachedError once the evaluation budget is spent.
 
-        max_iterations bounds objective calls, not optimiser steps.
+        max_evaluations bounds objective calls. max_steps bounds accepted optimiser steps and is
+        enforced by scipy's maxiter (by _on_step for TNC, which has no step cap), not here. This
+        guard is the backstop for a run whose line search keeps calling the objective without
+        accepting a step.
         Raising rather than returning a sentinel keeps the partial trajectory intact
         for the truncated result.
-
-        The effective limit: min(max_iterations, max_evaluations), None if both unset.
         """
-        limit = self._evaluation_limit()
-        if limit is not None and self.current_iter > limit:
+        if self.max_evaluations is not None and self.current_evaluation > self.max_evaluations:
             best = self._best_step()
             raise MaxFunctionEvalsReachedError(
-                iteration=self.current_iter - 1,
+                iteration=self.current_evaluation - 1,
                 best_params=best.parameters,
                 best_energy=float(best.result),
             )
 
-    def _record_step(self, params, energy: np.float64, std: np.float64) -> np.float64:
+    def _wall_time(self) -> float | None:
+        """Seconds since minimize() started, cumulative.
+
+        Cumulative rather than a per-row delta: the saved compute of stopping at step k is
+        minimization_time - wall_time[k], the series is monotone, and deltas are recoverable by
+        differencing.
+        """
+        if self._minimize_t0 is None:
+            return None
+        return time.perf_counter() - self._minimize_t0
+
+    @staticmethod
+    def _step_deltas(
+        prev: VQEProcess | None, params: np.ndarray, energy: np.float64
+    ) -> tuple[np.float64 | None, np.float64 | None, np.float64]:
+        """(energy_delta, parameter_delta_norm, cumulative_min_energy) relative to `prev`.
+
+        The first two are None only for the first row of a series. Shared by the evaluation and
+        the step series so both define a delta identically.
+        """
+        if prev is None:
+            return None, None, np.float64(energy)
+
+        prev_min = prev.cumulative_min_energy
+        return (
+            np.float64(energy - prev.result),
+            np.float64(np.linalg.norm(params - prev.parameters)),
+            # fmin, not min: one row with an unknown energy must not blank the running minimum.
+            np.float64(energy if prev_min is None else np.fmin(energy, prev_min)),
+        )
+
+    def _append_step_row(
+        self,
+        index: int,
+        params: np.ndarray,
+        energy: np.float64,
+        std: np.float64,
+        grad_norm: np.float64 | None = None,
+    ) -> VQEProcess:
+        """Append one row to step_process and return it.
+
+        A step is a position in parameter space, not a measurement, so energy and std are the
+        ones of the evaluation at that x rather than a second measurement.
+        """
+        energy_delta, parameter_delta_norm, cumulative_min_energy = self._step_deltas(
+            self.step_process[-1] if self.step_process else None, params, energy
+        )
+
+        row = VQEProcess(
+            iteration=index,
+            parameters=np.array(params, copy=True),
+            result=energy,
+            std=std,
+            energy_delta=energy_delta,
+            parameter_delta_norm=parameter_delta_norm,
+            cumulative_min_energy=cumulative_min_energy,
+            wall_time=self._wall_time(),
+            iteration_kind=ITERATION_KIND_STEP,
+            grad_norm=grad_norm,
+        )
+
+        self.step_process.append(row)
+        return row
+
+    def _find_evaluation(self, x: np.ndarray) -> VQEProcess | None:
+        """Latest evaluation row at exactly x, over the whole series, else None.
+
+        A step's x was evaluated earlier in the line search, but not necessarily recently: with
+        finite differences the accepted x sat up to 118 rows behind the callback (measured on TNC
+        with 16 parameters), which is why this is an index and not a window over the last
+        num_parameters + 2 rows.
+        """
+        return self._evaluations_by_x.get(self._x_key(x))
+
+    @staticmethod
+    def _x_key(x: np.ndarray) -> bytes:
+        """Exact-x key: float64, C-contiguous, so two equal arrays give the same bytes."""
+        return np.ascontiguousarray(np.asarray(x, dtype=np.float64)).tobytes()
+
+    def _on_step(self, intermediate_result) -> None:
+        """scipy per-step callback: record the step, then run the step callbacks.
+
+        The parameter name is load-bearing. scipy hands over an OptimizeResult only when the
+        signature is exactly {'intermediate_result'}, otherwise a bare array (TNC always does).
+
+        Energy comes from the OptimizeResult when it has one. Otherwise, and for the gradient
+        norm always, it is read from the evaluation row recorded at exactly this x (indexed, not
+        searched), so a bare array on the finite-difference path (where the last call is a probe
+        at x + h e_n, not x) still finds its energy however far back that row sits. NaN and None
+        only when no row at that x was ever recorded; nothing is recomputed.
+
+        scipy's TNC has no step cap, so its `max_steps` is enforced here. trust-constr calls
+        back once at x0 itself, which is not a step and is skipped. It is the first callback, so it
+        is told apart by its position, not by its x: a rejected first trust-region step repeats x0
+        and is a step.
+
+        Raises:
+            StopIteration: Re-raised from a step callback, or raised at the TNC step cap, so
+                scipy ends the run (TNC lets it escape minimize(); _run_optimization catches it).
+        """
+        x = np.asarray(getattr(intermediate_result, 'x', intermediate_result), dtype=float)
+
+        self._callbacks_seen += 1
+        if self.optimizer == 'trust-constr' and self._callbacks_seen == 1:
+            return
+
+        fun = getattr(intermediate_result, 'fun', None)
+        evaluated = self._find_evaluation(x)
+        std = np.float64(np.nan) if evaluated is None else np.float64(evaluated.std)
+
+        if fun is not None:
+            energy = np.float64(fun)
+        elif evaluated is not None:
+            energy = np.float64(evaluated.result)
+        else:
+            energy = np.float64(np.nan)
+
+            # Unreachable while every optimiser evaluates the accepted x. If it fires, the row's
+            # energy is unknown, so say so once rather than writing a silent NaN.
+            if not self._logged_unmatched_step:
+                self.logger.warning(
+                    f'No evaluation row at the parameters of step {self.current_step + 1}; '
+                    'its energy is recorded as NaN.'
+                )
+                self._logged_unmatched_step = True
+
+        self.current_step += 1
+        row = self._append_step_row(
+            self.current_step, x, energy, std, None if evaluated is None else evaluated.grad_norm
+        )
+
+        self.logger.debug(
+            f'Steps done: {self.current_step:0{self.step_digits}d} [Step energy: {energy}]'
+        )
+
+        try:
+            for callback in self.step_callbacks:
+                callback(row)
+        except StopIteration:
+            self._stop_requested = True
+            raise
+
+        if (
+            self.optimizer == 'TNC'
+            and self.max_steps is not None
+            and self.current_step >= self.max_steps
+        ):
+            self._stop_requested = True
+            self._budget_stop = True
+            raise StopIteration
+
+    def _record_step(
+        self,
+        params,
+        energy: np.float64,
+        std: np.float64,
+        *,
+        grad_norm: np.float64 | None = None,
+    ) -> np.float64:
         """Append one row for this objective call, advance the counter, and return energy.
 
         energy is electronic (Ha); the nuclear-repulsion offset lives on VQEResult, never on a
         row. Derived features compare against the previous row, so they only hold while one
-        row is one objective call.
+        row is one objective call. The analytic objective passes its gradient norm as `grad_norm`.
         """
-        if self.vqe_process:
-            prev = self.vqe_process[-1]
-            energy_delta = np.float64(energy - prev.result)
-            parameter_delta_norm = np.float64(np.linalg.norm(params - prev.parameters))
-            prev_min = prev.cumulative_min_energy
-            cumulative_min_energy = np.float64(
-                energy if prev_min is None else min(energy, prev_min)
-            )
-        else:
-            energy_delta = None
-            parameter_delta_norm = None
-            cumulative_min_energy = np.float64(energy)
+        energy_delta, parameter_delta_norm, cumulative_min_energy = self._step_deltas(
+            self.vqe_process[-1] if self.vqe_process else None, params, energy
+        )
 
-        self.vqe_process.append(
-            VQEProcess(
-                iteration=self.current_iter,
-                parameters=np.array(params, copy=True),
-                result=energy,
-                std=std,
-                energy_delta=energy_delta,
-                parameter_delta_norm=parameter_delta_norm,
-                cumulative_min_energy=cumulative_min_energy,
-            )
+        row = VQEProcess(
+            iteration=self.current_evaluation,
+            parameters=np.array(params, copy=True),
+            result=energy,
+            std=std,
+            energy_delta=energy_delta,
+            parameter_delta_norm=parameter_delta_norm,
+            cumulative_min_energy=cumulative_min_energy,
+            wall_time=self._wall_time(),
+            iteration_kind=ITERATION_KIND_EVALUATION,
+            grad_norm=grad_norm,
         )
+
+        self.vqe_process.append(row)
+        self._evaluations_by_x[self._x_key(row.parameters)] = row
+
         self.logger.debug(
-            f'Iters. done: {self.current_iter:0{self.digits_iter}d} [Current cost: {energy}]'
+            f'Evals. done: {self.current_evaluation:0{self.eval_digits}d} [Current cost: {energy}]'
         )
-        self.current_iter += 1
+
+        self.current_evaluation += 1
+
+        # scipy's callback never fires at x0, so x0 gets a step row built from the evaluation
+        # that just landed. Every supported optimiser evaluates x0 first; if one did not, there
+        # is no step-0 row rather than a wrong one.
+        if not self.step_process and self._x0 is not None and np.array_equal(params, self._x0):
+            self._append_step_row(0, params, np.float64(energy), std, grad_norm)
+
         return energy
 
     def compute_energy(self, params, ansatz, hamiltonian, estimator):
@@ -410,6 +714,7 @@ class VQESolver(Solver):
         """
         if self.no_analytic:
             return False
+
         # local is bool | None. "is True" rejects None, which means "not asked for".
         return (
             self.default_shots is None
@@ -430,11 +735,18 @@ class VQESolver(Solver):
         energy = float(
             Statevector(ansatz.assign_parameters(params)).expectation_value(hamiltonian).real
         )
+
         gradient = np.asarray(
             self._gradient.run([ansatz], [hamiltonian], [params]).result().gradients[0],
             dtype=np.float64,
         )
-        self._record_step(params, np.float64(energy), np.float64(0.0))
+
+        self._record_step(
+            params,
+            np.float64(energy),
+            np.float64(0.0),
+            grad_norm=np.float64(np.linalg.norm(gradient)),
+        )
         return energy, gradient
 
     def _prepare_circuit(self, backend):
@@ -494,12 +806,13 @@ class VQESolver(Solver):
         on MaxFunctionEvalsReachedError.
 
         Raises:
-            ValueError: If both `max_iterations` and `convergence_threshold` are set
+            ValueError: If both `max_steps` and `convergence_threshold` are set
                 (mutually exclusive, enforced by `OptimizerConfig`).
         """
         optimization_params, minimize_tol = get_optimizer_configuration(
             optimizer=self.optimizer,
-            max_iterations=self.max_iterations,
+            max_steps=self.max_steps,
+            max_evaluations=self.max_evaluations,
             convergence_threshold=self.convergence_threshold,
             num_parameters=len(x0),
         )
@@ -512,16 +825,20 @@ class VQESolver(Solver):
             self.logger.info(
                 f'Starting VQE optimization with convergence threshold {self.convergence_threshold}'
             )
-        elif self.max_iterations:
+        elif self.max_steps is not None or self.max_evaluations is not None:
             self.logger.info(
-                f'Starting VQE optimization with max iterations {self.max_iterations}'
+                f'Starting VQE optimization with max_steps={self.max_steps}, '
+                f'max_evaluations={self.max_evaluations}'
             )
         else:
             self.logger.info('Starting VQE optimization with default settings')
 
+        self._x0 = np.asarray(x0, dtype=float)
         truncated = None
         res = None
         with Timer() as t:
+            self._minimize_t0 = time.perf_counter()
+
             try:
                 # With analytic False scipy estimates any gradient it needs by finite
                 # differences, and gradient-free optimizers ignore it without a warning.
@@ -532,6 +849,7 @@ class VQESolver(Solver):
                     if analytic
                     else (ansatz_isa, hamiltonian_isa, estimator)
                 )
+
                 res = minimize(
                     objective,
                     x0,
@@ -540,61 +858,98 @@ class VQESolver(Solver):
                     method=self.optimizer,
                     options=optimization_params,
                     tol=minimize_tol,
+                    callback=self._on_step,
                 )
             except MaxFunctionEvalsReachedError as e:
                 truncated = e
+            except StopIteration:
+                # TNC lets a callback's StopIteration escape minimize(); the other optimisers
+                # absorb it and return. Only a stop our own callbacks asked for is swallowed.
+                if not self._stop_requested:
+                    raise
 
         if truncated is not None:
             self.logger.info(
                 f'Hard evaluation limit reached after {truncated.iteration} function evaluations '
-                f'(limit: {self._evaluation_limit()}). Best energy: {truncated.best_energy:.8f} Ha'
+                # max_evaluations, not max_steps: only the compute_energy guard raises this.
+                f'(limit: {self.max_evaluations}). Best energy: {truncated.best_energy:.8f} Ha'
             )
             self._log_total_energy(truncated.best_energy)
-            return self._make_truncated_result(
-                truncated.best_energy, truncated.best_params, t.elapsed
-            )
+            return self._build_result(STOP_REASON_MAX_EVALUATIONS, False, t.elapsed)
 
-        # Past the truncated-return above, minimize() completed normally, so res is set.
+        if res is None and self._stop_requested:
+            best_step = self._best_step()
+            stop_reason = self._classify_stop(False, None, None)
+
+            self.logger.info(
+                f'{"Step budget reached" if self._budget_stop else "Step callback stopped the run"}'
+                f' after {len(self.vqe_process)} function evaluations and {self.current_step} '
+                f'steps. Best energy: {float(best_step.result):.8f} Ha '
+                f'(evaluation {best_step.iteration}). Stop reason: {stop_reason}.'
+            )
+            self._log_total_energy(float(best_step.result))
+            return self._build_result(stop_reason, False, t.elapsed)
+
+        # Past the two returns above, minimize() completed normally, so res is set.
         if res is None:
             raise RuntimeError('Optimization produced no result (minimize did not run).')
 
-        actual_iterations = len(self.vqe_process)
-        if self.vqe_process:
-            best_step = self._best_step()
-            best_energy = float(best_step.result)
-            best_params = best_step.parameters
-        else:
-            best_energy = res.fun
-            best_params = res.x
+        # A stop the package asked for is never a success, whatever the optimiser says.
+        success = bool(res.success) and not self._stop_requested
+
+        # The limits scipy was actually given, not the configured budgets: in convergence mode
+        # max_steps is None while scipy still stops at its own maxiter (COBYLA 1000, SLSQP 100,
+        # BFGS 1000, L-BFGS-B 15000), and that stop is a budget hit too.
+        stop_reason = self._classify_stop(
+            success,
+            step_limit(self.optimizer, optimization_params, self.max_steps),
+            optimization_params.get('maxfun', self.max_evaluations),
+        )
+        result = self._build_result(stop_reason, success, t.elapsed, res)
+        self._log_scipy_counts(res, result)
+
+        evaluations = len(self.vqe_process)
+        best_energy = float(result.minimum)
+        outcome = (
+            f'Best energy: {best_energy:.8f} Ha (evaluation {result.minimum_evaluation}). '
+            f'Stop reason: {stop_reason} (optimizer message: {result.optimizer_message}).'
+        )
+
         if self.convergence_threshold:
-            if res.success:
+            if success:
                 self.logger.info(
-                    f'VQE converged after {actual_iterations} iterations '
-                    f'(threshold: {self.convergence_threshold}). '
-                    f'Best energy: {best_energy:.8f} Ha'
+                    f'VQE converged after {evaluations} evaluations over {self.current_step} '
+                    f'steps (threshold: {self.convergence_threshold}). {outcome}'
                 )
             else:
                 self.logger.info(
-                    f'VQE stopped after {actual_iterations} iterations - convergence not achieved. '
-                    f'Best energy: {best_energy:.8f} Ha'
+                    f'VQE stopped after {evaluations} evaluations over {self.current_step} '
+                    f'steps - convergence not achieved. {outcome}'
                 )
         else:
             self.logger.info(
-                f'VQE completed {actual_iterations} iterations. Best energy: {best_energy:.8f} Ha'
+                f'VQE completed {evaluations} evaluations over {self.current_step} steps. '
+                f'{outcome}'
             )
-        self._log_total_energy(best_energy)
 
-        return VQEResult(
-            initial_data=self.init_data,
-            iteration_list=self.vqe_process,
-            minimum=np.float64(best_energy),
-            optimal_parameters=best_params,
-            maxcv=getattr(res, 'maxcv', None),
-            minimization_time=np.float64(t.elapsed),
-            nuclear_repulsion_energy=self._nuclear_repulsion,
-            success=bool(res.success),
-            nfev=int(res.nfev) if hasattr(res, 'nfev') and res.nfev is not None else None,
-            nit=int(res.nit) if hasattr(res, 'nit') and res.nit is not None else None,
+        self._log_total_energy(best_energy)
+        return result
+
+    def _log_scipy_counts(self, res: OptimizeResult, result: VQEResult) -> None:
+        """Say once, at INFO, when scipy counted differently from what the run recorded.
+
+        scipy's own nfev and nit differ per optimiser (Newton-CG's nfev leaves out its gradient
+        calls, trust-constr and Nelder-Mead start nit at one), so the result stores the recorded
+        counts and this line keeps scipy's for anyone comparing with a bare scipy run.
+        """
+        scipy_nfev = getattr(res, 'nfev', None)
+        scipy_nit = getattr(res, 'nit', None)
+        if scipy_nfev in (None, result.nfev) and scipy_nit in (None, result.nit):
+            return
+
+        self.logger.info(
+            f'scipy counted nfev={scipy_nfev} and nit={scipy_nit}; the run recorded '
+            f'{result.nfev} evaluations and {result.nit} steps, which are the counts stored.'
         )
 
     def via_ibmq(self, backend) -> VQEResult:
@@ -631,6 +986,7 @@ class VQESolver(Solver):
             # from_backend, not AerEstimatorV2(): the bare constructor spins up its own
             # default AerSimulator and would drop the configured method, noise model and GPU.
             estimator = AerEstimatorV2.from_backend(backend, options={'default_precision': 0.0})
+
             self.logger.info(
                 f'Using exact Aer estimator on {backend.name} '
                 '(default_precision=0.0, no shot noise).'
@@ -642,8 +998,9 @@ class VQESolver(Solver):
         result = self._run_optimization(ansatz_isa, hamiltonian_isa, estimator, x0)
 
         self.logger.info(
-            f'Simulation via Aer completed in {result.minimization_time:.6f} seconds '
-            f'and {len(result.iteration_list)} iterations.'
+            f'Simulation via Aer completed in {result.minimization_time:.6f} seconds, '
+            # Step rows, not steps: row 0 holds x0, so the count is one above the accepted steps.
+            f'{len(result.iteration_list)} evaluations and {len(result.step_list)} step rows.'
         )
         return result
 
@@ -660,6 +1017,7 @@ class VQESolver(Solver):
         # state that the Aer path binds during circuit preparation must be bound here too
         # TODO: add ansatz_logical
         self._build_init_data(FAST_PATH_BACKEND, ansatz, self.qubit_op, x0, exact_estimator=True)
+
         self.logger.info(
             f'Analytic-gradient statevector path: {self.qubit_op.num_qubits} qubits, '
             f'{ansatz.num_parameters} parameters, optimizer {self.optimizer}.'
@@ -668,11 +1026,33 @@ class VQESolver(Solver):
         # The estimator is None on purpose: with analytic=True it is not passed to scipy.
         # It stays a positional argument so all three paths share one signature.
         result = self._run_optimization(ansatz, self.qubit_op, None, x0, analytic=True)
+
         self.logger.info(
-            f'Analytic path completed in {result.minimization_time:.6f} seconds '
-            f'and {len(result.iteration_list)} iterations.'
+            f'Analytic path completed in {result.minimization_time:.6f} seconds, '
+            # Step rows, not steps: row 0 holds x0, so the count is one above the accepted steps.
+            f'{len(result.iteration_list)} evaluations and {len(result.step_list)} step rows.'
         )
         return result
+
+    def _warn_unused_backend_options(self) -> None:
+        """Warn once when the analytic path ignores a simulation method or optimisation level.
+
+        The analytic path builds no backend and transpiles nothing, so both settings are dropped
+        silently unless said here. Only a value that differs from its default is worth a line.
+        """
+        defaults = DEFAULTS['backend']
+        ignored = []
+        if self.backend_config.simulation_method not in (None, defaults['method']):
+            ignored.append(f'--simulation-method {self.backend_config.simulation_method}')
+        if self.optimization_level != defaults['optimization_level']:
+            ignored.append(f'--optimization-level {self.optimization_level}')
+
+        if ignored:
+            self.logger.warning(
+                f'{" and ".join(ignored)} do not apply to the analytic path, which uses no '
+                'backend and does not transpile. Pass --no-analytic to run the Aer path, which '
+                'uses them.'
+            )
 
     def solve(self) -> VQEResult:
         """Run the VQE simulation and return the result.
@@ -686,8 +1066,19 @@ class VQESolver(Solver):
 
         Otherwise dispatches, in priority order, to the analytic statevector path, Aer, then IBMQ.
         """
-        self.current_iter = 1
+        self.current_evaluation = 1
+        self.current_step = 0
         self.vqe_process = []
+        self.step_process = []
+
+        # The exact-x index is derived from vqe_process, so it resets with it. Left in place, a
+        # second solve() would join its step rows to the first run's evaluations.
+        self._evaluations_by_x = {}
+
+        self._logged_unmatched_step = False
+        self._callbacks_seen = 0
+        self._stop_requested = False
+        self._budget_stop = False
 
         eligible = self._fast_path_eligible()
 
@@ -713,6 +1104,7 @@ class VQESolver(Solver):
             )
 
         if eligible:
+            self._warn_unused_backend_options()
             return self.via_statevector()
 
         n_qubits = self.qubit_op.num_qubits
@@ -723,5 +1115,4 @@ class VQESolver(Solver):
             )
 
         backend = self.get_backend()
-
         return self.via_aer(backend) if isinstance(backend, AerBackend) else self.via_ibmq(backend)

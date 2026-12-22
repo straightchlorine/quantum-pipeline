@@ -22,8 +22,8 @@ The classification target is the `converged` column. On real data it is scipy's
 the optimizer met its own stopping criterion, not that the energy is right.
 
 A run that stalls far above the ground state can still be labelled converged.
-The one case that forces the label to 0 is the pipeline's own evaluation cap
-aborting a run (`VQESolver._make_truncated_result` sets `success=False`), so a 0
+The one case that forces the label to 0 is the pipeline itself ending a run, by its
+evaluation cap or a step callback (`VQESolver._build_result` sets `success=False`), so a 0
 mixes "the optimizer never met its criterion" with "the pipeline stopped it".
 
 On synthetic data (`convergence/synthetic.py`) the label is chosen first and the curve is

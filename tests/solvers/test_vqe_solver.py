@@ -1,3 +1,5 @@
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -7,10 +9,24 @@ from qiskit_aer import AerSimulator
 from qiskit_aer.backends.aer_simulator import AerBackend
 
 from quantum_pipeline.circuits import HFData
+from quantum_pipeline.configs.constants import (
+    COBYLA_DEFAULT_MAXITER,
+    LBFGSB_DEFAULT_MAXITER,
+    SLSQP_DEFAULT_MAXITER,
+)
+from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.solvers.optimizer_config import get_optimizer_configuration
 from quantum_pipeline.solvers.vqe_solver import MaxFunctionEvalsReachedError, VQESolver
-from quantum_pipeline.structures.vqe_observation import VQEProcess, VQEResult
+from quantum_pipeline.structures.vqe_observation import (
+    STOP_REASON_CALLBACK_STOP,
+    STOP_REASON_CONVERGED,
+    STOP_REASON_MAX_EVALUATIONS,
+    STOP_REASON_MAX_STEPS,
+    STOP_REASON_OPTIMIZER_STOPPED,
+    VQEProcess,
+    VQEResult,
+)
 
 
 @pytest.fixture
@@ -37,7 +53,7 @@ def vqe_solver(mock_backend_config, sample_hamiltonian):
     return VQESolver(
         qubit_op=sample_hamiltonian,
         backend_config=mock_backend_config,
-        max_iterations=10,
+        max_steps=10,
         optimizer='COBYLA',
         ansatz_reps=2,
     )
@@ -46,10 +62,10 @@ def vqe_solver(mock_backend_config, sample_hamiltonian):
 def test_vqe_solver_initialization(vqe_solver, sample_hamiltonian, mock_backend_config):
     assert vqe_solver.qubit_op == sample_hamiltonian
     assert vqe_solver.backend_config == mock_backend_config
-    assert vqe_solver.max_iterations == 10
+    assert vqe_solver.max_steps == 10
     assert vqe_solver.optimizer == 'COBYLA'
     assert vqe_solver.ansatz_reps == 2
-    assert vqe_solver.current_iter == 1
+    assert vqe_solver.current_evaluation == 1
     assert len(vqe_solver.vqe_process) == 0
 
 
@@ -73,7 +89,7 @@ def test_compute_energy(vqe_solver):
     assert len(vqe_solver.vqe_process) == 1
     assert vqe_solver.vqe_process[0].iteration == 1
     assert vqe_solver.vqe_process[0].result == 1.5
-    assert vqe_solver.current_iter == 2
+    assert vqe_solver.current_evaluation == 2
 
 
 def test_record_step_appends_row(vqe_solver):
@@ -93,7 +109,7 @@ def test_record_step_appends_row(vqe_solver):
         assert row.energy_delta is None
         assert row.parameter_delta_norm is None
         assert row.cumulative_min_energy == 1.5
-        assert vqe_solver.current_iter == 2
+        assert vqe_solver.current_evaluation == 2
 
         vqe_solver._record_step(params2, np.float64(1.0), np.float64(0.1))
 
@@ -102,7 +118,7 @@ def test_record_step_appends_row(vqe_solver):
     assert row2.energy_delta == pytest.approx(-0.5)
     assert row2.parameter_delta_norm == pytest.approx(0.3)
     assert row2.cumulative_min_energy == 1.0
-    assert vqe_solver.current_iter == 3
+    assert vqe_solver.current_evaluation == 3
 
 
 def test_compute_energy_derived_features(vqe_solver):
@@ -215,7 +231,7 @@ def test_vqe_solver_custom_parameters(mock_backend_config, sample_hamiltonian):
     custom_solver = VQESolver(
         qubit_op=sample_hamiltonian,
         backend_config=mock_backend_config,
-        max_iterations=100,
+        max_steps=100,
         optimizer='SPSA',
         ansatz_reps=5,
         default_shots=2048,
@@ -223,7 +239,7 @@ def test_vqe_solver_custom_parameters(mock_backend_config, sample_hamiltonian):
         optimization_level=2,
     )
 
-    assert custom_solver.max_iterations == 100
+    assert custom_solver.max_steps == 100
     assert custom_solver.optimizer == 'SPSA'
     assert custom_solver.ansatz_reps == 5
     assert custom_solver.default_shots == 2048
@@ -252,40 +268,38 @@ def test_solve_method_result_type(vqe_solver, backend_type):
 
 
 class TestVQEConvergencePriority:
-    def test_max_iterations_priority_over_convergence(self):
-        """Test that max_iterations takes priority when both are specified."""
+    def test_max_steps_priority_over_convergence(self):
+        """Test that max_steps takes priority when both are specified."""
         # Restates the tol rule instead of driving VQESolver; the real selection lives in
         # get_optimizer_configuration(), which rejects both limits at once.
-        max_iterations = 5
+        max_steps = 5
         convergence_threshold = 1e-6
 
-        tol = convergence_threshold if convergence_threshold and not max_iterations else None
+        tol = convergence_threshold if convergence_threshold and not max_steps else None
 
-        assert tol is None, (
-            'tol should be None when max_iterations takes priority over convergence'
-        )
+        assert tol is None, 'tol should be None when max_steps takes priority over convergence'
 
     def test_convergence_only_uses_tolerance(self):
-        max_iterations = None
+        max_steps = None
         convergence_threshold = 1e-6
 
-        tol = convergence_threshold if convergence_threshold and not max_iterations else None
+        tol = convergence_threshold if convergence_threshold and not max_steps else None
 
         assert tol == 1e-6, 'tol should be set when only convergence is specified'
 
-    def test_max_iterations_only_no_tolerance(self):
-        max_iterations = 10
+    def test_max_steps_only_no_tolerance(self):
+        max_steps = 10
         convergence_threshold = None
 
-        tol = convergence_threshold if convergence_threshold and not max_iterations else None
+        tol = convergence_threshold if convergence_threshold and not max_steps else None
 
-        assert tol is None, 'tol should be None when only max_iterations is specified'
+        assert tol is None, 'tol should be None when only max_steps is specified'
 
     def test_neither_specified_no_tolerance(self):
-        max_iterations = None
+        max_steps = None
         convergence_threshold = None
 
-        tol = convergence_threshold if convergence_threshold and not max_iterations else None
+        tol = convergence_threshold if convergence_threshold and not max_steps else None
 
         assert tol is None, 'tol should be None when neither is specified'
 
@@ -293,13 +307,13 @@ class TestVQEConvergencePriority:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=5,
+            max_steps=5,
             convergence_threshold=1e-6,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
 
-        assert solver.max_iterations == 5
+        assert solver.max_steps == 5
         assert solver.convergence_threshold == 1e-6
         assert solver.optimizer == 'COBYLA'
 
@@ -309,94 +323,98 @@ class TestVQEConvergencePriority:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=None,
+            max_steps=None,
             convergence_threshold=1e-6,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
 
-        assert solver.max_iterations is None
+        assert solver.max_steps is None
+        assert solver.max_evaluations is None
         assert solver.convergence_threshold == 1e-6
 
-    def test_vqe_solver_initialization_max_iterations_only(
+    def test_vqe_solver_initialization_max_steps_only(
         self, sample_hamiltonian, mock_backend_config
     ):
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=10,
+            max_steps=10,
             convergence_threshold=None,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
 
-        assert solver.max_iterations == 10
+        assert solver.max_steps == 10
         assert solver.convergence_threshold is None
 
     def test_lbfgs_b_priority_logic(self):
-        """Test L-BFGS-B max_iterations mode sets only iteration limits, no tolerance overrides."""
+        """Test L-BFGS-B max_steps mode sets only iteration limits, no tolerance overrides."""
         from quantum_pipeline.solvers.optimizer_config import get_optimizer_configuration
 
-        max_iterations = 5
+        max_steps = 5
         options, minimize_tol = get_optimizer_configuration(
-            optimizer='L-BFGS-B', max_iterations=max_iterations, num_parameters=10
+            optimizer='L-BFGS-B',
+            max_steps=max_steps,
+            max_evaluations=max_steps,
+            num_parameters=10,
         )
 
-        assert options['maxiter'] == max_iterations
-        assert options['maxfun'] == max_iterations
+        assert options['maxiter'] == max_steps
+        assert options['maxfun'] == max_steps
         # Tight tolerances to prevent premature convergence
         assert options['ftol'] == 1e-15
         assert options['gtol'] == 1e-15
         assert minimize_tol is None
 
-    def test_lbfgs_b_without_max_iterations(self):
+    def test_lbfgs_b_without_max_steps(self):
         optimizer = 'L-BFGS-B'
-        max_iterations = None
+        max_steps = None
 
-        should_disable_early_convergence = optimizer == 'L-BFGS-B' and max_iterations
+        should_disable_early_convergence = optimizer == 'L-BFGS-B' and max_steps
 
         assert not should_disable_early_convergence, (
-            'L-BFGS-B should use default convergence when max_iterations is not set'
+            'L-BFGS-B should use default convergence when max_steps is not set'
         )
 
 
 class TestVQEEdgeCases:
-    def test_max_iterations_zero(self, sample_hamiltonian, mock_backend_config):
+    def test_max_steps_zero(self, sample_hamiltonian, mock_backend_config):
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=0,
+            max_steps=0,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
-        assert solver.max_iterations == 0
+        assert solver.max_steps == 0
 
-    def test_max_iterations_negative(self, sample_hamiltonian, mock_backend_config):
+    def test_max_steps_negative(self, sample_hamiltonian, mock_backend_config):
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=-5,
+            max_steps=-5,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
-        assert solver.max_iterations == -5
+        assert solver.max_steps == -5
 
-    def test_max_iterations_very_large(self, sample_hamiltonian, mock_backend_config):
+    def test_max_steps_very_large(self, sample_hamiltonian, mock_backend_config):
         large_value = 999999
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=large_value,
+            max_steps=large_value,
             optimizer='L-BFGS-B',
             ansatz_reps=2,
         )
-        assert solver.max_iterations == large_value
+        assert solver.max_steps == large_value
 
     def test_convergence_threshold_zero(self, sample_hamiltonian, mock_backend_config):
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=10,
+            max_steps=10,
             convergence_threshold=0.0,
             optimizer='L-BFGS-B',
             ansatz_reps=2,
@@ -407,7 +425,7 @@ class TestVQEEdgeCases:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=10,
+            max_steps=10,
             convergence_threshold=-1e-6,
             optimizer='L-BFGS-B',
             ansatz_reps=2,
@@ -419,40 +437,38 @@ class TestVQEEdgeCases:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=10,
+            max_steps=10,
             convergence_threshold=tiny_threshold,
             optimizer='L-BFGS-B',
             ansatz_reps=2,
         )
         assert solver.convergence_threshold == tiny_threshold
 
-    def test_lbfgs_b_with_max_iterations_one(self, sample_hamiltonian, mock_backend_config):
+    def test_lbfgs_b_with_max_steps_one(self, sample_hamiltonian, mock_backend_config):
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=1,
+            max_steps=1,
             optimizer='L-BFGS-B',
             ansatz_reps=2,
         )
 
-        should_disable = solver.optimizer == 'L-BFGS-B' and solver.max_iterations
+        should_disable = solver.optimizer == 'L-BFGS-B' and solver.max_steps
         assert should_disable
 
-    def test_cobyla_with_max_iterations_one(self, sample_hamiltonian, mock_backend_config):
+    def test_cobyla_with_max_steps_one(self, sample_hamiltonian, mock_backend_config):
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=1,
+            max_steps=1,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
 
-        should_disable = solver.optimizer == 'L-BFGS-B' and solver.max_iterations
+        should_disable = solver.optimizer == 'L-BFGS-B' and solver.max_steps
         assert not should_disable
 
-    def test_different_optimizers_with_max_iterations(
-        self, sample_hamiltonian, mock_backend_config
-    ):
+    def test_different_optimizers_with_max_steps(self, sample_hamiltonian, mock_backend_config):
         """Test that only L-BFGS-B gets special convergence handling."""
         optimizers = ['COBYLA', 'L-BFGS-B', 'SLSQP']
 
@@ -460,12 +476,12 @@ class TestVQEEdgeCases:
             solver = VQESolver(
                 qubit_op=sample_hamiltonian,
                 backend_config=mock_backend_config,
-                max_iterations=5,
+                max_steps=5,
                 optimizer=optimizer,
                 ansatz_reps=2,
             )
 
-            should_disable = solver.optimizer == 'L-BFGS-B' and solver.max_iterations
+            should_disable = solver.optimizer == 'L-BFGS-B' and solver.max_steps
 
             if optimizer == 'L-BFGS-B':
                 assert should_disable, 'L-BFGS-B should disable convergence criteria'
@@ -484,18 +500,21 @@ class TestVQEEdgeCases:
             assert bool(value), f'Value {value} should be truthy'
 
     def test_optimization_params_structure(self):
-        """Test that L-BFGS-B max_iterations options have correct structure."""
+        """Test that L-BFGS-B max_steps options have correct structure."""
         from quantum_pipeline.solvers.optimizer_config import get_optimizer_configuration
 
-        max_iterations = 42
+        max_steps = 42
         options, minimize_tol = get_optimizer_configuration(
-            optimizer='L-BFGS-B', max_iterations=max_iterations, num_parameters=10
+            optimizer='L-BFGS-B',
+            max_steps=max_steps,
+            max_evaluations=max_steps,
+            num_parameters=10,
         )
 
         assert 'maxiter' in options
         assert 'disp' not in options  # scipy 1.18 rejects disp for L-BFGS-B
-        assert options['maxiter'] == max_iterations
-        assert options['maxfun'] == max_iterations
+        assert options['maxiter'] == max_steps
+        assert options['maxfun'] == max_steps
         # Tight tolerances to prevent premature convergence
         assert options['ftol'] == 1e-15
         assert options['gtol'] == 1e-15
@@ -504,6 +523,15 @@ class TestVQEEdgeCases:
 
 class TestMaxFunctionEvalsReachedError:
     """Tests for the hard function evaluation limit."""
+
+    @staticmethod
+    def _seed_one_row(solver):
+        # _best_step keys on `result` (raw energy), reporting that step's params/energy.
+        mock_process = MagicMock()
+        mock_process.result = -1.5
+        mock_process.cumulative_min_energy = -1.5
+        mock_process.parameters = np.array([0.1, 0.2])
+        solver.vqe_process = [mock_process]
 
     def test_exception_stores_fields(self):
         """Test that the exception stores iteration, best_params, and best_energy."""
@@ -516,15 +544,9 @@ class TestMaxFunctionEvalsReachedError:
 
     def test_compute_energy_raises_at_limit(self, vqe_solver):
         """Test that compute_energy raises MaxFunctionEvalsReachedError when limit is exceeded."""
-        vqe_solver.max_iterations = 3
-        vqe_solver.current_iter = 4  # one past the limit
-
-        # _best_step keys on `result` (raw energy), reporting that step's params/energy.
-        mock_process = MagicMock()
-        mock_process.result = -1.5
-        mock_process.cumulative_min_energy = -1.5
-        mock_process.parameters = np.array([0.1, 0.2])
-        vqe_solver.vqe_process = [mock_process]
+        vqe_solver.max_evaluations = 3
+        vqe_solver.current_evaluation = 4  # one past the limit
+        self._seed_one_row(vqe_solver)
 
         with pytest.raises(MaxFunctionEvalsReachedError) as exc_info:
             vqe_solver.compute_energy(np.array([0.1, 0.2]), MagicMock(), MagicMock(), MagicMock())
@@ -535,14 +557,9 @@ class TestMaxFunctionEvalsReachedError:
 
     def test_enforce_eval_limit_raises(self, vqe_solver):
         """_enforce_eval_limit raises on its own, without an estimator call."""
-        vqe_solver.max_iterations = 3
-        vqe_solver.current_iter = 4  # one past the limit
-
-        mock_process = MagicMock()
-        mock_process.result = -1.5
-        mock_process.cumulative_min_energy = -1.5
-        mock_process.parameters = np.array([0.1, 0.2])
-        vqe_solver.vqe_process = [mock_process]
+        vqe_solver.max_evaluations = 3
+        vqe_solver.current_evaluation = 4  # one past the limit
+        self._seed_one_row(vqe_solver)
 
         with pytest.raises(MaxFunctionEvalsReachedError) as exc_info:
             vqe_solver._enforce_eval_limit()
@@ -552,8 +569,8 @@ class TestMaxFunctionEvalsReachedError:
         np.testing.assert_array_equal(exc_info.value.best_params, np.array([0.1, 0.2]))
 
     def test_compute_energy_runs_within_limit(self, vqe_solver):
-        vqe_solver.max_iterations = 5
-        vqe_solver.current_iter = 1
+        vqe_solver.max_evaluations = 5
+        vqe_solver.current_evaluation = 1
 
         mock_estimator = MagicMock()
         mock_result = MagicMock()
@@ -567,30 +584,45 @@ class TestMaxFunctionEvalsReachedError:
             )
 
         assert energy == -0.5
-        assert vqe_solver.current_iter == 2
+        assert vqe_solver.current_evaluation == 2
 
-    def test_truncated_result_uses_best_energy(self, vqe_solver):
+    def test_evaluation_limit_result_uses_best_energy(self, vqe_solver):
         vqe_solver.init_data = MagicMock()
-        vqe_solver.vqe_process = [MagicMock(), MagicMock()]
+        vqe_solver.vqe_process = [
+            VQEProcess(
+                iteration=1,
+                parameters=np.array([0.5, 0.5]),
+                result=np.float64(-1.0),
+                std=np.float64(0.0),
+            ),
+            VQEProcess(
+                iteration=2,
+                parameters=np.array([1.0, 2.0]),
+                result=np.float64(-1.5),
+                std=np.float64(0.0),
+            ),
+        ]
 
-        result = vqe_solver._make_truncated_result(
-            best_energy=-1.5, best_params=np.array([1.0, 2.0]), elapsed=10.0
-        )
+        result = vqe_solver._build_result(STOP_REASON_MAX_EVALUATIONS, False, 10.0)
 
         assert isinstance(result, VQEResult)
         assert result.minimum == np.float64(-1.5)
+        np.testing.assert_array_equal(result.optimal_parameters, np.array([1.0, 2.0]))
+        assert result.minimum_evaluation == 2
         assert result.minimization_time == np.float64(10.0)
         assert result.maxcv is None
+        assert result.optimizer_message is None
 
-    def test_no_limit_when_max_iterations_none(self, mock_backend_config, sample_hamiltonian):
+    def test_no_limit_when_max_evaluations_none(self, mock_backend_config, sample_hamiltonian):
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=None,
+            max_steps=5,
+            max_evaluations=None,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
-        solver.current_iter = 9999
+        solver.current_evaluation = 9999
 
         mock_estimator = MagicMock()
         mock_result = MagicMock()
@@ -605,10 +637,10 @@ class TestMaxFunctionEvalsReachedError:
 
         assert energy == -1.0
 
-    def test_max_evaluations_bounds_when_max_iterations_none(
+    def test_max_evaluations_bounds_when_max_steps_none(
         self, mock_backend_config, sample_hamiltonian
     ):
-        """--convergence leaves max_iterations None, so max_evaluations is the only ceiling.
+        """--convergence leaves max_steps None, so max_evaluations is the only ceiling.
 
         Without it the Aer lanes record one row per objective call with no bound at all,
         because scipy's maxiter counts optimiser steps and each step costs n_params + 1
@@ -617,18 +649,13 @@ class TestMaxFunctionEvalsReachedError:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=None,
+            max_steps=None,
             max_evaluations=3,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
-        solver.current_iter = 4  # one past the limit
-
-        mock_process = MagicMock()
-        mock_process.result = -1.5
-        mock_process.cumulative_min_energy = -1.5
-        mock_process.parameters = np.array([0.1, 0.2])
-        solver.vqe_process = [mock_process]
+        solver.current_evaluation = 4  # one past the limit
+        self._seed_one_row(solver)
 
         with pytest.raises(MaxFunctionEvalsReachedError) as exc_info:
             solver._enforce_eval_limit()
@@ -636,86 +663,369 @@ class TestMaxFunctionEvalsReachedError:
         assert exc_info.value.iteration == 3
         assert exc_info.value.best_energy == -1.5
 
-    def test_max_iterations_takes_precedence_over_max_evaluations(
-        self, mock_backend_config, sample_hamiltonian
-    ):
-        """When both are set the tighter of the two must win, not max_evaluations.
-
-        The solver prefers max_iterations, so a caller that sets both and expects the
-        smaller budget must not get a surprise extension.
-        """
-        solver = VQESolver(
-            qubit_op=sample_hamiltonian,
-            backend_config=mock_backend_config,
-            max_iterations=3,
-            max_evaluations=9999,
-            optimizer='COBYLA',
-            ansatz_reps=2,
-        )
-        solver.current_iter = 4
-
-        mock_process = MagicMock()
-        mock_process.result = -1.5
-        mock_process.cumulative_min_energy = -1.5
-        mock_process.parameters = np.array([0.1, 0.2])
-        solver.vqe_process = [mock_process]
-
-        with pytest.raises(MaxFunctionEvalsReachedError):
-            solver._enforce_eval_limit()
-
-    def test_max_evaluations_not_reached_does_not_raise(
-        self, mock_backend_config, sample_hamiltonian
-    ):
-        solver = VQESolver(
-            qubit_op=sample_hamiltonian,
-            backend_config=mock_backend_config,
-            max_iterations=None,
-            max_evaluations=10,
-            optimizer='COBYLA',
-            ansatz_reps=2,
-        )
-        solver.current_iter = 10
-
-        solver._enforce_eval_limit()  # at the limit, not past it
-
     def test_no_limit_when_both_none(self, mock_backend_config, sample_hamiltonian):
         """Library default stays unbounded; the CLI supplies DEFAULTS['max_evaluations']."""
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=None,
+            max_steps=None,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
         assert solver.max_evaluations is None
-        solver.current_iter = 10**9
+        solver.current_evaluation = 10**9
 
         solver._enforce_eval_limit()  # no ceiling configured, so no raise
 
-    def test_smaller_of_max_iterations_and_max_evaluations_wins(
+    def test_max_evaluations_alone_decides_the_guard(
         self, mock_backend_config, sample_hamiltonian
     ):
-        """max_evaluations also caps a larger max_iterations; a smaller max_iterations wins."""
-        mock_process = MagicMock()
-        mock_process.result = -1.5
-        mock_process.parameters = np.array([0.1, 0.2])
-
+        """A smaller step budget no longer wins: only max_evaluations moves the guard."""
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=50,
+            max_steps=2,
             max_evaluations=3,
             optimizer='COBYLA',
             ansatz_reps=2,
         )
-        solver.vqe_process = [mock_process]
-        assert solver._evaluation_limit() == 3
-        solver.current_iter = 4
+        self._seed_one_row(solver)
+
+        solver.current_evaluation = 3
+        solver._enforce_eval_limit()  # at the limit, not past it
+        solver.current_evaluation = 4
         with pytest.raises(MaxFunctionEvalsReachedError):
             solver._enforce_eval_limit()
 
-        solver.max_iterations = 2
-        assert solver._evaluation_limit() == 2
+        solver.max_steps = 1  # shrinking the step budget leaves the guard where it was
+        solver.current_evaluation = 3
+        solver._enforce_eval_limit()
+
+
+class TestSolverBudgets:
+    """Constructor budgets and the result fields set from them."""
+
+    @staticmethod
+    def _build(sample_hamiltonian, mock_backend_config, **kwargs):
+        return VQESolver(
+            qubit_op=sample_hamiltonian,
+            backend_config=mock_backend_config,
+            optimizer='COBYLA',
+            ansatz_reps=2,
+            **kwargs,
+        )
+
+    def test_convergence_without_budget_has_no_step_cap(
+        self, sample_hamiltonian, mock_backend_config
+    ):
+        """Absent max_steps under a convergence threshold stays None; a step cap would make
+        the two mutually exclusive options collide inside OptimizerConfig."""
+        solver = self._build(sample_hamiltonian, mock_backend_config, convergence_threshold=1e-6)
+
+        assert solver.max_steps is None
+
+    def test_digits_follow_each_budget(self, sample_hamiltonian, mock_backend_config):
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=300, max_evaluations=30000
+        )
+
+        assert solver.step_digits == 3
+        assert solver.eval_digits == 5
+
+    def test_budgets_are_keyword_only(self, sample_hamiltonian, mock_backend_config):
+        """A positional third argument used to mean evaluations; it must fail, not mean steps."""
+        with pytest.raises(TypeError):
+            VQESolver(sample_hamiltonian, mock_backend_config, 100)  # type: ignore[misc]
+
+    def test_solve_resets_counters(self, sample_hamiltonian, mock_backend_config):
+        solver = self._build(sample_hamiltonian, mock_backend_config, max_steps=5)
+        solver.current_evaluation = 9
+        solver.current_step = 4
+        solver._callbacks_seen = 3
+        solver.vqe_process = [MagicMock()]
+
+        with (
+            patch.object(solver, 'get_backend', side_effect=RuntimeError('stop')),
+            pytest.raises(RuntimeError, match='stop'),
+        ):
+            solver.solve()
+
+        assert solver.current_evaluation == 1
+        assert solver.current_step == 0
+        assert solver._callbacks_seen == 0
+        assert solver.vqe_process == []
+
+    @staticmethod
+    def _run(solver, scipy_result, *, steps=0, evaluations=0, x0=None):
+        """Drive _run_optimization with a canned scipy result, no circuit, no backend.
+
+        `steps` and `evaluations` are the counters the run would have left behind; the solver
+        classifies the stop from them, not from the counts inside the canned result.
+        """
+        solver.init_data = MagicMock()
+
+        def finish(*args, **kwargs):
+            solver.current_step = steps
+            solver.current_evaluation = evaluations + 1
+            return scipy_result
+
+        with patch('quantum_pipeline.solvers.vqe_solver.minimize', side_effect=finish):
+            return solver._run_optimization(
+                MagicMock(), MagicMock(), MagicMock(), np.zeros(2) if x0 is None else x0
+            )
+
+    @staticmethod
+    def _scipy_result(*, success, nit=None, nfev=None, message='Optimization terminated'):
+        return SimpleNamespace(
+            fun=-1.0,
+            x=np.array([0.1, 0.2]),
+            success=success,
+            maxcv=0.0,
+            nit=nit,
+            nfev=nfev,
+            message=message,
+        )
+
+    def test_the_optimizer_message_is_stored_apart_from_the_stop_reason(
+        self, sample_hamiltonian, mock_backend_config
+    ):
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=50, max_evaluations=500
+        )
+        message = 'CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH'
+
+        result = self._run(
+            solver,
+            self._scipy_result(success=True, nit=7, nfev=9, message=message),
+            steps=3,
+            evaluations=5,
+        )
+
+        assert result.optimizer_message == message
+        assert result.stop_reason == STOP_REASON_CONVERGED
+        # The run's own counts, not scipy's.
+        assert result.nit == 3
+        assert result.nfev == 5
+
+    def test_message_object_is_stringified(self, sample_hamiltonian, mock_backend_config):
+        solver = self._build(sample_hamiltonian, mock_backend_config, max_steps=50)
+
+        class Message:
+            def __str__(self):
+                return 'custom message'
+
+        result = self._run(solver, self._scipy_result(success=True, message=Message()))
+
+        assert result.optimizer_message == 'custom message'
+
+    def test_a_new_message_changes_no_decision(self, sample_hamiltonian, mock_backend_config):
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=10, max_evaluations=100
+        )
+        solver.optimizer = 'L-BFGS-B'
+
+        result = self._run(
+            solver,
+            self._scipy_result(success=False, message='STOP: SOMETHING NEW'),
+            steps=10,
+            evaluations=20,
+        )
+
+        assert result.stop_reason == STOP_REASON_MAX_STEPS
+        assert result.budget_hit is True
+        assert result.optimizer_message == 'STOP: SOMETHING NEW'
+
+    @pytest.mark.parametrize(
+        'success, steps, evaluations, expected_reason',
+        [
+            pytest.param(False, 10, 20, STOP_REASON_MAX_STEPS, id='step-budget-spent'),
+            pytest.param(False, 4, 100, STOP_REASON_MAX_EVALUATIONS, id='evaluation-budget-spent'),
+            pytest.param(False, 4, 20, STOP_REASON_OPTIMIZER_STOPPED, id='inside-both-budgets'),
+            pytest.param(True, 10, 20, STOP_REASON_CONVERGED, id='converged-on-the-step-cap'),
+            pytest.param(True, 4, 100, STOP_REASON_CONVERGED, id='converged-on-the-eval-cap'),
+            pytest.param(True, 4, 20, STOP_REASON_CONVERGED, id='converged-inside-budgets'),
+        ],
+    )
+    def test_stop_reason_and_budget_hit_follow_the_counters(
+        self, sample_hamiltonian, mock_backend_config, success, steps, evaluations, expected_reason
+    ):
+        """budget_hit is true exactly for the two limit reasons, which need `not success`."""
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=10, max_evaluations=100
+        )
+        solver.optimizer = 'L-BFGS-B'
+
+        result = self._run(
+            solver, self._scipy_result(success=success), steps=steps, evaluations=evaluations
+        )
+
+        limit_reasons = (STOP_REASON_MAX_STEPS, STOP_REASON_MAX_EVALUATIONS)
+        assert result.stop_reason == expected_reason
+        assert result.budget_hit is (expected_reason in limit_reasons)
+        assert result.success is success
+
+    @pytest.mark.parametrize(
+        'evaluations, expected_reason',
+        [
+            pytest.param(5, STOP_REASON_OPTIMIZER_STOPPED, id='below-the-limit'),
+            pytest.param(10, STOP_REASON_MAX_STEPS, id='at-the-limit'),
+        ],
+    )
+    def test_cobyla_limit_counts_calls_not_steps(
+        self, sample_hamiltonian, mock_backend_config, evaluations, expected_reason
+    ):
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=10, max_evaluations=100
+        )
+        assert solver.optimizer == 'COBYLA'
+
+        result = self._run(
+            solver, self._scipy_result(success=False), steps=2, evaluations=evaluations
+        )
+
+        assert result.stop_reason == expected_reason
+
+    @pytest.mark.parametrize(
+        'optimizer, steps, evaluations, expected_reason',
+        [
+            pytest.param('COBYLA', 0, 1000, STOP_REASON_MAX_STEPS, id='cobyla-at-default-cap'),
+            pytest.param('COBYLA', 0, 999, STOP_REASON_OPTIMIZER_STOPPED, id='cobyla-below'),
+            pytest.param(
+                'SLSQP', SLSQP_DEFAULT_MAXITER, 150, STOP_REASON_MAX_STEPS, id='slsqp-at-default'
+            ),
+            pytest.param(
+                'SLSQP',
+                SLSQP_DEFAULT_MAXITER - 1,
+                150,
+                STOP_REASON_OPTIMIZER_STOPPED,
+                id='slsqp-below',
+            ),
+            pytest.param('BFGS', 1000, 1200, STOP_REASON_MAX_STEPS, id='bfgs-at-default-cap'),
+            pytest.param(
+                'L-BFGS-B',
+                LBFGSB_DEFAULT_MAXITER,
+                16000,
+                STOP_REASON_MAX_STEPS,
+                id='lbfgsb-at-default',
+            ),
+            pytest.param('L-BFGS-B', 50, 60, STOP_REASON_OPTIMIZER_STOPPED, id='lbfgsb-far-below'),
+        ],
+    )
+    def test_convergence_mode_stop_reason_uses_scipys_default_caps(
+        self,
+        sample_hamiltonian,
+        mock_backend_config,
+        optimizer,
+        steps,
+        evaluations,
+        expected_reason,
+    ):
+        """With no max_steps, scipy still stops at the maxiter the optimiser config passed
+        (COBYLA 1000, SLSQP 100, BFGS 1000, L-BFGS-B 15000). That stop is a step limit, so the
+        rule reads the caps from the options actually handed to scipy."""
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=None, convergence_threshold=1e-6
+        )
+        solver.optimizer = optimizer
+        assert solver.max_steps is None
+
+        result = self._run(
+            solver, self._scipy_result(success=False), steps=steps, evaluations=evaluations
+        )
+
+        assert result.stop_reason == expected_reason
+
+    def test_convergence_mode_converged_at_default_cap_is_not_a_budget_hit(
+        self, sample_hamiltonian, mock_backend_config
+    ):
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=None, convergence_threshold=1e-6
+        )
+
+        result = self._run(
+            solver, self._scipy_result(success=True), evaluations=COBYLA_DEFAULT_MAXITER
+        )
+
+        assert result.stop_reason == STOP_REASON_CONVERGED
+        assert result.budget_hit is False
+
+    def test_nothing_capped_is_an_optimizer_stop(self, sample_hamiltonian, mock_backend_config):
+        """No configured budget and no cap in the options: no limit can have been hit."""
+        solver = self._build(sample_hamiltonian, mock_backend_config, max_steps=None)
+        solver.init_data = MagicMock()
+        solver.current_step = solver.current_evaluation = 10**6
+
+        with (
+            patch(
+                'quantum_pipeline.solvers.vqe_solver.get_optimizer_configuration',
+                return_value=({}, None),
+            ),
+            patch(
+                'quantum_pipeline.solvers.vqe_solver.minimize',
+                return_value=self._scipy_result(success=False),
+            ),
+        ):
+            result = solver._run_optimization(MagicMock(), MagicMock(), MagicMock(), np.zeros(2))
+
+        assert result.stop_reason == STOP_REASON_OPTIMIZER_STOPPED
+        assert result.budget_hit is False
+
+    def test_evaluation_limit_run_reports_counters_and_budget_hit(
+        self, sample_hamiltonian, mock_backend_config
+    ):
+        """minimize raises out of the objective: the result still carries nfev, nit, reason."""
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=50, max_evaluations=3
+        )
+        solver.init_data = MagicMock()
+        solver.current_evaluation = 4  # three calls made
+        row = MagicMock()
+        row.result = -1.5
+        row.iteration = 2
+        row.parameters = np.array([0.1, 0.2])
+        solver.vqe_process = [row, row, row]
+
+        def hit_limit(*args, **kwargs):
+            solver._enforce_eval_limit()
+
+        with patch('quantum_pipeline.solvers.vqe_solver.minimize', side_effect=hit_limit):
+            result = solver._run_optimization(MagicMock(), MagicMock(), MagicMock(), np.zeros(2))
+
+        assert result.success is False
+        assert result.nfev == 3
+        assert result.nit == 0
+        assert result.stop_reason == STOP_REASON_MAX_EVALUATIONS
+        assert result.budget_hit is True
+        assert result.optimizer_message is None
+        assert result.minimum_evaluation == 2
+
+    @pytest.mark.parametrize('scipy_flag', [True, False])
+    def test_a_callback_stop_is_never_a_success(
+        self, sample_hamiltonian, mock_backend_config, scipy_flag
+    ):
+        solver = self._build(sample_hamiltonian, mock_backend_config, max_steps=50)
+        solver._stop_requested = True
+
+        result = self._run(solver, self._scipy_result(success=scipy_flag), steps=2, evaluations=4)
+
+        assert result.success is False
+        assert result.stop_reason == STOP_REASON_CALLBACK_STOP
+        assert result.budget_hit is False
+
+    def test_optimizer_receives_both_budgets(self, sample_hamiltonian, mock_backend_config):
+        solver = self._build(
+            sample_hamiltonian, mock_backend_config, max_steps=50, max_evaluations=500
+        )
+        solver.init_data = MagicMock()
+        solver.optimizer = 'L-BFGS-B'
+
+        with patch('quantum_pipeline.solvers.vqe_solver.minimize') as mock_minimize:
+            mock_minimize.return_value = self._scipy_result(success=True, nit=1, nfev=2)
+            solver._run_optimization(MagicMock(), MagicMock(), MagicMock(), np.zeros(2))
+
+        options = mock_minimize.call_args.kwargs['options']
+        assert options['maxiter'] == 50
+        assert options['maxfun'] == 500
 
 
 class TestVQESolverSeed:
@@ -738,7 +1048,7 @@ class TestVQESolverSeed:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=1,
+            max_steps=1,
             optimizer='COBYLA',
             seed=seed,
         )
@@ -800,7 +1110,7 @@ class TestVQESolverSeed:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=1,
+            max_steps=1,
             optimizer='COBYLA',
             seed=42,
         )
@@ -858,7 +1168,7 @@ class TestVQESolverHFInit:
         solver = VQESolver(
             qubit_op=sample_hamiltonian,
             backend_config=mock_backend_config,
-            max_iterations=1,
+            max_steps=1,
             optimizer='COBYLA',
             seed=seed,
             init_strategy=init_strategy,
@@ -1229,11 +1539,11 @@ class TestAnsatzTypes:
 
 
 class TestVQESolverOptimizerConfig:
-    def test_cobyla_max_iterations_only(self):
+    def test_cobyla_max_steps_only(self):
         """Test that COBYLA config uses only maxiter (no maxfun)."""
         options, minimize_tol = get_optimizer_configuration(
             optimizer='COBYLA',
-            max_iterations=5,
+            max_steps=5,
             num_parameters=160,
         )
 
@@ -1242,11 +1552,11 @@ class TestVQESolverOptimizerConfig:
         assert 'maxfun' not in options  # maxfun is not a valid COBYLA parameter
         assert minimize_tol is None
 
-    def test_lbfgsb_strict_max_iterations(self):
-        """Test that L-BFGS-B uses only maxfun/maxiter for strict max_iterations mode."""
+    def test_lbfgsb_strict_max_steps(self):
+        """Test that L-BFGS-B uses only maxfun/maxiter for strict max_steps mode."""
         options, minimize_tol = get_optimizer_configuration(
             optimizer='L-BFGS-B',
-            max_iterations=50,
+            max_steps=50,
             convergence_threshold=None,
             num_parameters=160,
         )
@@ -1263,7 +1573,7 @@ class TestVQESolverOptimizerConfig:
         """L-BFGS-B maps convergence_threshold onto both ftol and gtol, not the global tol."""
         options, minimize_tol = get_optimizer_configuration(
             optimizer='L-BFGS-B',
-            max_iterations=None,
+            max_steps=None,
             convergence_threshold=0.01,
             num_parameters=160,
         )
@@ -1277,7 +1587,7 @@ class TestVQESolverOptimizerConfig:
         with pytest.raises(ValueError, match='mutually exclusive'):
             get_optimizer_configuration(
                 optimizer='L-BFGS-B',
-                max_iterations=100,
+                max_steps=100,
                 convergence_threshold=0.005,
                 num_parameters=160,
             )
@@ -1287,7 +1597,7 @@ class TestVQESolverOptimizerConfig:
         with pytest.raises(ValueError, match='mutually exclusive'):
             get_optimizer_configuration(
                 optimizer='COBYLA',
-                max_iterations=15,
+                max_steps=15,
                 convergence_threshold=0.05,
                 num_parameters=160,
             )
@@ -1303,18 +1613,18 @@ class TestVQESolverOptimizerConfig:
             # This should trigger a warning: 5 < (160 + 2)
             options, _minimize_tol = get_optimizer_configuration(
                 optimizer='COBYLA',
-                max_iterations=5,
+                max_steps=5,
                 convergence_threshold=None,
                 num_parameters=160,
             )
 
             assert options['maxiter'] == 5
 
-    def test_realistic_log_scenario_max_iterations(self):
-        # From logs: COBYLA with max_iterations=5, 160 parameters
+    def test_realistic_log_scenario_max_steps(self):
+        # From logs: COBYLA with max_steps=5, 160 parameters
         options, minimize_tol = get_optimizer_configuration(
             optimizer='COBYLA',
-            max_iterations=5,
+            max_steps=5,
             num_parameters=160,
         )
 
@@ -1341,7 +1651,7 @@ class TestVQESolverOptimizerConfig:
         for optimizer in core_optimizers:
             options, _minimize_tol = get_optimizer_configuration(
                 optimizer=optimizer,
-                max_iterations=50,
+                max_steps=50,
                 num_parameters=10,
             )
 
@@ -1351,7 +1661,7 @@ class TestVQESolverOptimizerConfig:
 
     def test_edge_cases(self):
         options, _ = get_optimizer_configuration(
-            optimizer='COBYLA', max_iterations=1, num_parameters=10
+            optimizer='COBYLA', max_steps=1, num_parameters=10
         )
         assert options['maxiter'] == 1
 
@@ -1404,7 +1714,7 @@ def _make_solver(hamiltonian, backend_config, **overrides):
     defaults = {
         'qubit_op': hamiltonian,
         'backend_config': backend_config,
-        'max_iterations': 3,
+        'max_steps': 3,
         'optimizer': 'COBYLA',
         'ansatz_reps': 1,
         'default_shots': 64,
@@ -1498,7 +1808,7 @@ class TestViaAer:
     @pytest.mark.parametrize(
         'max_iter, conv_thresh, success',
         [
-            (3, None, True),  # max_iterations only
+            (3, None, True),  # max_steps only
             (None, 1e-4, True),  # convergence only, achieved
             (None, 1e-4, False),  # convergence only, not achieved
             (5, 1e-4, True),  # both
@@ -1533,7 +1843,7 @@ class TestViaAer:
         solver = _make_solver(
             hamiltonian,
             backend_config,
-            max_iterations=max_iter,
+            max_steps=max_iter,
             convergence_threshold=conv_thresh,
         )
         mock_backend = _setup_aer_mocks(mock_su2, mock_pm_gen, mock_estimator_cls, hamiltonian)
@@ -1617,7 +1927,7 @@ class TestViaIBMQ:
     @pytest.mark.parametrize(
         'max_iter, conv_thresh, success',
         [
-            (5, None, True),  # max_iterations only
+            (5, None, True),  # max_steps only
             (None, 1e-4, True),  # convergence only, achieved
             (None, 1e-4, False),  # convergence only, not achieved
             (5, 1e-4, True),  # both
@@ -1654,7 +1964,7 @@ class TestViaIBMQ:
         solver = _make_solver(
             hamiltonian,
             backend_config,
-            max_iterations=max_iter,
+            max_steps=max_iter,
             convergence_threshold=conv_thresh,
         )
         mock_backend = _setup_ibmq_mocks(
@@ -1716,7 +2026,7 @@ class TestViaIBMQ:
 class TestSolve:
     def test_solve_resets_state(self, hamiltonian, backend_config):
         solver = _make_solver(hamiltonian, backend_config)
-        solver.current_iter = 99
+        solver.current_evaluation = 99
         solver.vqe_process = [MagicMock()]
 
         mock_backend = MagicMock(spec=AerBackend)
@@ -1728,7 +2038,7 @@ class TestSolve:
         ):
             solver.solve()
 
-        assert solver.current_iter == 1
+        assert solver.current_evaluation == 1
         assert solver.vqe_process == []
 
     def test_solve_dispatches_aer(self, hamiltonian, backend_config):
@@ -1762,6 +2072,92 @@ class TestSolve:
         mock_ibmq.assert_called_once_with(mock_backend)
         mock_aer.assert_not_called()
         assert result == mock_result
+
+
+class TestAnalyticPathIgnoredOptions:
+    """The analytic path builds no backend and transpiles nothing: two flags do nothing there."""
+
+    DEFAULT_LEVEL = DEFAULTS['backend']['optimization_level']
+
+    @staticmethod
+    def _solve(hamiltonian, backend_config, **overrides):
+        """Run solve() down the analytic branch and return the mocked logger.warning."""
+        solver = _make_solver(
+            hamiltonian, backend_config, optimizer='L-BFGS-B', default_shots=None, **overrides
+        )
+        with (
+            patch.object(solver, 'via_statevector', return_value='analytic') as analytic,
+            patch.object(solver.logger, 'warning') as warning,
+        ):
+            assert solver.solve() == 'analytic'
+        analytic.assert_called_once()
+        return warning
+
+    def test_defaults_are_silent(self, hamiltonian, backend_config):
+        config = replace(backend_config, simulation_method=DEFAULTS['backend']['method'])
+
+        warning = self._solve(hamiltonian, config, optimization_level=self.DEFAULT_LEVEL)
+
+        warning.assert_not_called()
+
+    def test_an_unset_simulation_method_is_silent(self, hamiltonian, backend_config):
+        config = replace(backend_config, simulation_method=None)
+
+        warning = self._solve(hamiltonian, config, optimization_level=self.DEFAULT_LEVEL)
+
+        warning.assert_not_called()
+
+    def test_a_changed_simulation_method_warns(self, hamiltonian, backend_config):
+        config = replace(backend_config, simulation_method='density_matrix')
+
+        warning = self._solve(hamiltonian, config, optimization_level=self.DEFAULT_LEVEL)
+
+        warning.assert_called_once()
+        message = warning.call_args.args[0]
+        assert '--simulation-method density_matrix' in message
+        assert '--optimization-level' not in message
+        assert 'do not apply to the analytic path' in message
+        assert '--no-analytic' in message
+
+    def test_a_changed_optimization_level_warns(self, hamiltonian, backend_config):
+        config = replace(backend_config, simulation_method=DEFAULTS['backend']['method'])
+
+        warning = self._solve(hamiltonian, config, optimization_level=self.DEFAULT_LEVEL - 1)
+
+        warning.assert_called_once()
+        message = warning.call_args.args[0]
+        assert f'--optimization-level {self.DEFAULT_LEVEL - 1}' in message
+        assert '--simulation-method' not in message
+
+    def test_both_flags_share_one_warning(self, hamiltonian, backend_config):
+        config = replace(backend_config, simulation_method='density_matrix')
+
+        warning = self._solve(hamiltonian, config, optimization_level=self.DEFAULT_LEVEL - 1)
+
+        warning.assert_called_once()
+        message = warning.call_args.args[0]
+        assert '--simulation-method density_matrix' in message
+        assert '--optimization-level' in message
+
+    def test_the_aer_path_does_not_warn(self, hamiltonian, backend_config):
+        config = replace(backend_config, simulation_method='density_matrix')
+        solver = _make_solver(
+            hamiltonian,
+            config,
+            optimizer='L-BFGS-B',
+            default_shots=None,
+            no_analytic=True,
+            optimization_level=self.DEFAULT_LEVEL - 1,
+        )
+
+        with (
+            patch.object(solver, 'get_backend', return_value=MagicMock(spec=AerBackend)),
+            patch.object(solver, 'via_aer', return_value='aer'),
+            patch.object(solver.logger, 'warning') as warning,
+        ):
+            assert solver.solve() == 'aer'
+
+        warning.assert_not_called()
 
 
 class TestExactEstimatorAndBestStep:
@@ -2111,21 +2507,22 @@ class TestVQESolverInitialization:
             qubit_op=hamiltonian_4q,
             backend_config=backend_config,
         )
-        assert solver.max_iterations == 50
+        assert solver.max_steps == DEFAULTS['max_steps'] == 300
+        assert solver.max_evaluations is None
         assert solver.optimizer == 'COBYLA'
         assert solver.ansatz_reps == 3
         assert solver.default_shots == 1024
-        assert solver.current_iter == 1
+        assert solver.current_evaluation == 1
 
     def test_custom_iterations(self, hamiltonian_4q, backend_config):
         for max_iter in [1, 5, 100, 1000]:
             solver = VQESolver(
                 qubit_op=hamiltonian_4q,
                 backend_config=backend_config,
-                max_iterations=max_iter,
+                max_steps=max_iter,
             )
-            assert solver.max_iterations == max_iter
-            assert solver.digits_iter == len(str(max_iter))
+            assert solver.max_steps == max_iter
+            assert solver.step_digits == len(str(max_iter))
 
     def test_custom_optimizer(self, hamiltonian_4q, backend_config):
         for opt in ['COBYLA', 'SPSA', 'Powell', 'CG']:
@@ -2178,7 +2575,7 @@ class TestVQESolverComputeEnergy:
         return VQESolver(
             qubit_op=hamiltonian_4q,
             backend_config=backend_config,
-            max_iterations=10,
+            max_steps=10,
         )
 
     def test_single_energy_computation(self, solver):
@@ -2194,7 +2591,7 @@ class TestVQESolverComputeEnergy:
 
         assert energy == 1.5
         assert len(solver.vqe_process) == 1
-        assert solver.current_iter == 2
+        assert solver.current_evaluation == 2
 
     def test_sequential_energy_computations(self, solver):
         mock_estimator = MagicMock()
@@ -2213,7 +2610,7 @@ class TestVQESolverComputeEnergy:
             assert energy == energy_val
 
         assert len(solver.vqe_process) == len(energies)
-        assert solver.current_iter == len(energies) + 1
+        assert solver.current_evaluation == len(energies) + 1
 
     def test_energy_with_zero_std(self, solver):
         mock_estimator = MagicMock()
@@ -2277,13 +2674,13 @@ class TestVQESolverComputeEnergy:
         mock_result.data.stds = [0.1]
         mock_estimator.run.return_value.result.return_value = [mock_result]
 
-        assert solver.current_iter == 1
+        assert solver.current_evaluation == 1
         for i in range(5):
             with patch.object(solver.logger, 'debug'):
                 solver.compute_energy(
                     np.random.random(4), MagicMock(), MagicMock(), mock_estimator
                 )
-            assert solver.current_iter == i + 2
+            assert solver.current_evaluation == i + 2
 
     def test_vqe_process_tracking(self, solver):
         mock_estimator = MagicMock()
@@ -2345,19 +2742,17 @@ class TestVQESolverEdgeCasesExtended:
         solver = VQESolver(
             qubit_op=hamiltonian_4q,
             backend_config=backend_config,
-            max_iterations=1,
+            max_steps=1,
         )
-        assert solver.max_iterations == 1
-        assert solver.digits_iter == 1
+        assert solver.max_steps == 1
 
     def test_very_large_iteration_count(self, hamiltonian_4q, backend_config):
         solver = VQESolver(
             qubit_op=hamiltonian_4q,
             backend_config=backend_config,
-            max_iterations=100000,
+            max_steps=100000,
         )
-        assert solver.max_iterations == 100000
-        assert solver.digits_iter == 6
+        assert solver.max_steps == 100000
 
     def test_zero_ansatz_reps(self, hamiltonian_4q, backend_config):
         solver = VQESolver(
@@ -2406,14 +2801,14 @@ class TestVQESolverConfiguration:
         solver1 = VQESolver(
             qubit_op=hamiltonian_4q,
             backend_config=backend_config,
-            max_iterations=10,
+            max_steps=10,
         )
         solver2 = VQESolver(
             qubit_op=hamiltonian_4q,
             backend_config=backend_config,
-            max_iterations=20,
+            max_steps=20,
         )
 
-        assert solver1.max_iterations == 10
-        assert solver2.max_iterations == 20
+        assert solver1.max_steps == 10
+        assert solver2.max_steps == 20
         assert solver1 is not solver2

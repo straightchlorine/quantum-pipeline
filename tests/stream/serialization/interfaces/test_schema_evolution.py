@@ -24,6 +24,9 @@ from quantum_pipeline.stream.serialization.interfaces.vqe import (
     VQEResultInterface,
 )
 from quantum_pipeline.structures.vqe_observation import (
+    ITERATION_KIND_EVALUATION,
+    ITERATION_KIND_STEP,
+    STOP_REASON_MAX_STEPS,
     VQEInitialData,
     VQEProcess,
     VQEResult,
@@ -146,9 +149,7 @@ class TestVQEInitialDataSchemaEvolution(unittest.TestCase):
         return {
             'backend': 'qasm_simulator',
             'num_qubits': 4,
-            'hamiltonian': [
-                {'label': 'ZZ', 'coefficients': {'real': -1.0, 'imaginary': 0.0}}
-            ],
+            'hamiltonian': [{'label': 'ZZ', 'coefficients': {'real': -1.0, 'imaginary': 0.0}}],
             'num_parameters': 4,
             'initial_parameters': [0.1, 0.2, 0.3, 0.4],
             'optimizer': 'L-BFGS-B',
@@ -226,9 +227,7 @@ class TestVQEResultSchemaEvolution(unittest.TestCase):
             'initial_data': {
                 'backend': 'qasm_simulator',
                 'num_qubits': 4,
-                'hamiltonian': [
-                    {'label': 'ZZ', 'coefficients': {'real': -1.0, 'imaginary': 0.0}}
-                ],
+                'hamiltonian': [{'label': 'ZZ', 'coefficients': {'real': -1.0, 'imaginary': 0.0}}],
                 'num_parameters': 4,
                 'initial_parameters': [0.1, 0.2, 0.3, 0.4],
                 'optimizer': 'L-BFGS-B',
@@ -373,6 +372,89 @@ class TestVQEResultSchemaEvolution(unittest.TestCase):
         self.assertIsNone(deserialized.success)
         self.assertIsNone(deserialized.nfev)
         self.assertIsNone(deserialized.nit)
+
+
+class TestTrajectoryFieldsNotYetSerialised(unittest.TestCase):
+    """Phase 08 extends the Avro schema; until then the trajectory fields are dropped."""
+
+    @patch('quantum_pipeline.stream.serialization.interfaces.vqe.dumps')
+    @patch('quantum_pipeline.stream.serialization.interfaces.vqe.loads')
+    def test_trajectory_fields_are_dropped_and_the_rest_survives(self, mock_loads, mock_dumps):
+        """Both serializers build their dict field by field, so unknown attributes fall back to defaults."""
+        mock_circuit = object()
+        mock_loads.return_value = mock_circuit
+        mock_dumps.return_value = 'OPENQASM 3.0;'
+
+        interface = VQEResultInterface(MockSchemaRegistry())
+        initial_data = VQEInitialData(
+            backend='qasm_simulator',
+            num_qubits=4,
+            hamiltonian=np.array([('ZZ', complex(-1.0, 0.0))], dtype=object),
+            num_parameters=2,
+            initial_parameters=np.array([0.1, 0.2]),
+            optimizer='L-BFGS-B',
+            ansatz=mock_circuit,
+            ansatz_reps=1,
+            noise_backend='none',
+            default_shots=None,
+            seed=42,
+        )
+        step = VQEProcess(
+            iteration=0,
+            parameters=np.array([0.1, 0.2]),
+            result=np.float64(-1.1),
+            std=np.float64(0.0),
+            wall_time=0.5,
+            iteration_kind=ITERATION_KIND_STEP,
+            grad_norm=np.float64(0.3),
+        )
+        obj = VQEResult(
+            initial_data=initial_data,
+            iteration_list=[step],
+            minimum=np.float64(-1.1),
+            optimal_parameters=np.array([0.1, 0.2]),
+            maxcv=None,
+            minimization_time=np.float64(5.0),
+            nuclear_repulsion_energy=np.float64(0.715),
+            success=False,
+            nfev=20,
+            nit=2,
+            stop_reason=STOP_REASON_MAX_STEPS,
+            step_list=[step],
+            budget_hit=True,
+            optimizer_message='scipy words',
+            minimum_evaluation=1,
+        )
+
+        record = interface.serialize(obj)
+        for name in (
+            'stop_reason',
+            'step_list',
+            'budget_hit',
+            'optimizer_message',
+            'minimum_evaluation',
+        ):
+            self.assertNotIn(name, record)
+        for name in ('wall_time', 'iteration_kind', 'grad_norm'):
+            self.assertNotIn(name, record['iteration_list'][0])
+
+        restored = interface.deserialize(record)
+        self.assertIsNone(restored.stop_reason)
+        self.assertEqual(restored.step_list, [])
+        self.assertIsNone(restored.budget_hit)
+        self.assertIsNone(restored.optimizer_message)
+        self.assertIsNone(restored.minimum_evaluation)
+        row = restored.iteration_list[0]
+        self.assertIsNone(row.wall_time)
+        self.assertEqual(row.iteration_kind, ITERATION_KIND_EVALUATION)
+        self.assertIsNone(row.grad_norm)
+
+        self.assertAlmostEqual(float(restored.minimum), -1.1)
+        self.assertAlmostEqual(float(restored.nuclear_repulsion_energy), 0.715)
+        self.assertIs(restored.success, False)
+        self.assertEqual((restored.nfev, restored.nit), (20, 2))
+        self.assertAlmostEqual(float(row.result), -1.1)
+        np.testing.assert_array_equal(restored.optimal_parameters, [0.1, 0.2])
 
 
 if __name__ == '__main__':

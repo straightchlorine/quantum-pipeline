@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from quantum_pipeline.structures.vqe_observation import (
+    ITERATION_KIND_EVALUATION,
     VQEDecoratedResult,
     VQEInitialData,
     VQEProcess,
@@ -121,6 +122,16 @@ class TestVQEProcess:
         assert proc.cumulative_min_energy == np.float64(-1.6)
 
     @pytest.mark.parametrize(
+        'field, expected',
+        [('iteration_kind', ITERATION_KIND_EVALUATION), ('wall_time', None), ('grad_norm', None)],
+    )
+    def test_trajectory_fields_default_to_a_plain_evaluation_row(
+        self, sample_vqe_process, field, expected
+    ):
+        """Every row written before these fields existed is one objective call."""
+        assert getattr(sample_vqe_process, field) == expected
+
+    @pytest.mark.parametrize(
         'iteration,result,std',
         [
             (0, np.float64(0.0), np.float64(0.0)),
@@ -181,6 +192,25 @@ class TestVQEResult:
 
     def test_iteration_list_length(self, sample_vqe_result):
         assert len(sample_vqe_result.iteration_list) == 1
+
+    def test_step_list_is_not_shared_between_results(self, sample_initial_data):
+        kwargs = {
+            'initial_data': sample_initial_data,
+            'iteration_list': [],
+            'minimum': np.float64(-1.0),
+            'optimal_parameters': np.array([0.5]),
+            'maxcv': None,
+            'minimization_time': np.float64(1.0),
+        }
+        first, second = VQEResult(**kwargs), VQEResult(**kwargs)
+        first.step_list.append(MagicMock())
+        assert second.step_list == []
+
+    @pytest.mark.parametrize(
+        'field', ['stop_reason', 'budget_hit', 'optimizer_message', 'minimum_evaluation']
+    )
+    def test_stop_state_defaults_to_none(self, sample_vqe_result, field):
+        assert getattr(sample_vqe_result, field) is None
 
     def test_maxcv_with_value(self, sample_initial_data, sample_vqe_process):
         result = VQEResult(
