@@ -59,8 +59,16 @@ class MaxFunctionEvalsReachedError(Exception):
         self.best_energy = best_energy
 
 
-# max_steps=None means "no step cap" (convergence mode)
-# since that's so - None cannot also mean "not given", such case is marked by a sentinel
+# Marks "the caller left max_steps out" in VQESolver.__init__, the only place that reads it.
+# --
+# max_steps there is one of:
+#   a number - stop after that many optimiser steps
+#   None     - no step cap; VQERunner passes this in convergence mode
+#   _UNSET   - not given, so __init__ picks: no cap when convergence_threshold is set,
+#              DEFAULTS['max_steps'] otherwise
+#
+# With None as the default, the last two would look the same. VQERunner always passes
+# max_steps, so _UNSET only matters when VQESolver is built directly from Python.
 _UNSET: Any = object()
 
 
@@ -132,10 +140,9 @@ class VQESolver(Solver):
         self.vqe_process: list[VQEProcess] = []
 
         # One gradient object per solver.
-        # It expands the ansatz' parameter gates into the invidual instructions its
+        # It expands the ansatz' parameter gates into the individual instructions its
         # backward sweep walks (unrolls) and caches this per circuit.
-        # One scipy energy evaluation per angle set within the same circuit (objective call)
-        # would redo that expansion each time.
+        # A new object for every evaluation would redo that expansion each time.
         # The Aer and IBMQ paths never use it.
         self._gradient = ReverseEstimatorGradient()
 
@@ -377,13 +384,25 @@ class VQESolver(Solver):
             return np.float64(self.hf_data.nuclear_repulsion_energy)
         return None
 
-    def _log_total_energy(self, electronic_energy: float) -> None:
+    def _log_outcome(self, result: VQEResult) -> None:
+        """Log the energies indented under the headline, and why the run stopped at DEBUG.
+
+        The gpu-qp benchmark tool reads 'Best energy: X Ha' and 'Total energy (electronic +
+        nuclear repulsion): X Ha' from this output, so keep those two texts as they are.
+        """
+        best_energy = float(result.minimum)
+        self.logger.info(
+            f'  Best energy: {best_energy:.8f} Ha (evaluation {result.minimum_evaluation})'
+        )
+
         if self._nuclear_repulsion is not None:
-            total = electronic_energy + self._nuclear_repulsion
-            self.logger.info(
-                f'Total energy (electronic + nuclear repulsion): {total:.8f} Ha '
-                f'(nuclear repulsion: {self._nuclear_repulsion:.8f} Ha)'
-            )
+            total = best_energy + self._nuclear_repulsion
+            self.logger.info(f'  Total energy (electronic + nuclear repulsion): {total:.8f} Ha')
+            self.logger.info(f'  Nuclear repulsion: {self._nuclear_repulsion:.8f} Ha')
+
+        self.logger.debug(f'  Stop reason: {result.stop_reason}')
+        if result.optimizer_message is not None:
+            self.logger.debug(f'  Optimiser message: {result.optimizer_message}')
 
     def _best_step(self) -> VQEProcess:
         """Return the VQEProcess with the lowest evaluated energy.
@@ -872,23 +891,23 @@ class VQESolver(Solver):
             self.logger.info(
                 f'Hard evaluation limit reached after {truncated.iteration} function evaluations '
                 # max_evaluations, not max_steps: only the compute_energy guard raises this.
-                f'(limit: {self.max_evaluations}). Best energy: {truncated.best_energy:.8f} Ha'
+                f'(limit: {self.max_evaluations}):'
             )
-            self._log_total_energy(truncated.best_energy)
-            return self._build_result(STOP_REASON_MAX_EVALUATIONS, False, t.elapsed)
+            result = self._build_result(STOP_REASON_MAX_EVALUATIONS, False, t.elapsed)
+            self._log_outcome(result)
+            return result
 
         if res is None and self._stop_requested:
-            best_step = self._best_step()
             stop_reason = self._classify_stop(False, None, None)
+            result = self._build_result(stop_reason, False, t.elapsed)
 
             self.logger.info(
                 f'{"Step budget reached" if self._budget_stop else "Step callback stopped the run"}'
                 f' after {len(self.vqe_process)} function evaluations and {self.current_step} '
-                f'steps. Best energy: {float(best_step.result):.8f} Ha '
-                f'(evaluation {best_step.iteration}). Stop reason: {stop_reason}.'
+                'steps:'
             )
-            self._log_total_energy(float(best_step.result))
-            return self._build_result(stop_reason, False, t.elapsed)
+            self._log_outcome(result)
+            return result
 
         # Past the two returns above, minimize() completed normally, so res is set.
         if res is None:
@@ -909,30 +928,23 @@ class VQESolver(Solver):
         self._log_scipy_counts(res, result)
 
         evaluations = len(self.vqe_process)
-        best_energy = float(result.minimum)
-        outcome = (
-            f'Best energy: {best_energy:.8f} Ha (evaluation {result.minimum_evaluation}). '
-            f'Stop reason: {stop_reason} (optimizer message: {result.optimizer_message}).'
-        )
-
         if self.convergence_threshold:
             if success:
                 self.logger.info(
                     f'VQE converged after {evaluations} evaluations over {self.current_step} '
-                    f'steps (threshold: {self.convergence_threshold}). {outcome}'
+                    f'steps (threshold: {self.convergence_threshold}):'
                 )
             else:
                 self.logger.info(
                     f'VQE stopped after {evaluations} evaluations over {self.current_step} '
-                    f'steps - convergence not achieved. {outcome}'
+                    'steps - convergence not achieved:'
                 )
         else:
             self.logger.info(
-                f'VQE completed {evaluations} evaluations over {self.current_step} steps. '
-                f'{outcome}'
+                f'VQE completed {evaluations} evaluations over {self.current_step} steps:'
             )
 
-        self._log_total_energy(best_energy)
+        self._log_outcome(result)
         return result
 
     def _log_scipy_counts(self, res: OptimizeResult, result: VQEResult) -> None:

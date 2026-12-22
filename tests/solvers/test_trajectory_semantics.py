@@ -5,6 +5,7 @@ drive `_on_step`, `_record_step` and `_run_optimization` directly with a faked e
 patched `minimize`, so they need no backend.
 """
 
+import logging
 import time
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -460,6 +461,53 @@ class TestStepCallbacks:
 
         assert result.stop_reason == STOP_REASON_MAX_STEPS
         assert result.budget_hit is True
+
+
+class TestOutcomeLog:
+    @pytest.mark.parametrize(
+        ('options', 'headline', 'reason'),
+        [
+            ({'max_steps': 3}, 'VQE completed', STOP_REASON_MAX_STEPS),
+            (
+                {'max_steps': 300, 'max_evaluations': 4},
+                'Hard evaluation limit reached',
+                STOP_REASON_MAX_EVALUATIONS,
+            ),
+            (
+                {'optimizer': 'TNC', 'max_steps': 2},
+                'Step budget reached',
+                STOP_REASON_MAX_STEPS,
+            ),
+        ],
+    )
+    def test_energies_are_one_per_line_and_the_stop_reason_is_debug(
+        self, h2_cell, caplog, options, headline, reason
+    ) -> None:
+        solver = _h2_solver(h2_cell, ansatz_reps=1, **options)
+
+        with caplog.at_level(logging.DEBUG, logger=solver.logger.name):
+            result = solver.solve()
+
+        records = [(r.levelno, r.getMessage()) for r in caplog.records]
+        start = next(i for i, (_, text) in enumerate(records) if text.startswith(headline))
+        repulsion = float(result.nuclear_repulsion_energy)
+        total = float(result.minimum) + repulsion
+
+        assert records[start][1].endswith(':')
+        assert records[start + 1 : start + 5] == [
+            (
+                logging.INFO,
+                f'  Best energy: {result.minimum:.8f} Ha (evaluation {result.minimum_evaluation})',
+            ),
+            (logging.INFO, f'  Total energy (electronic + nuclear repulsion): {total:.8f} Ha'),
+            (logging.INFO, f'  Nuclear repulsion: {repulsion:.8f} Ha'),
+            (logging.DEBUG, f'  Stop reason: {reason}'),
+        ]
+        if result.optimizer_message is not None:
+            assert records[start + 5] == (
+                logging.DEBUG,
+                f'  Optimiser message: {result.optimizer_message}',
+            )
 
 
 class TestStopReason:
