@@ -58,7 +58,7 @@ Prometheus metrics and a Grafana dashboard with alert rules watch the run. The M
 - Simulates with Qiskit Aer on CPU, or on a GPU through the CUDA Thrust backend with the `:gpu` image ([Docker Hub](https://hub.docker.com/r/straightchlorine/quantum-pipeline/tags?name=gpu) &middot; [GHCR](https://github.com/straightchlorine/quantum-pipeline/pkgs/container/quantum-pipeline))
 - Lets you pick the classical optimiser (L-BFGS-B, COBYLA, SLSQP, Nelder-Mead, Powell, BFGS, CG, TNC, Newton-CG, trust-constr), the ansatz depth, the step and evaluation limits and the convergence threshold
 - Writes a PDF report and PNG convergence plots to `gen/`
-- Streams each finished run, with all its iterations, to Kafka as Avro, with a schema registry
+- Streams each finished run, with all its evaluations, to Kafka as Avro, with a schema registry
 - Turns the stream into Iceberg tables with Spark and Airflow
 - Exports Prometheus metrics and ships a Grafana dashboard
 - Work in progress: models that predict convergence and final energy from the first iterations of a run
