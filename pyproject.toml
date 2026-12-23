@@ -35,7 +35,9 @@ classifiers = [
 dependencies = [
     # Quantum computing
     "qiskit>=1.4.2",
-    "qiskit-ibm-runtime>=0.37.0",
+    # <0.52: from 0.52 the local EstimatorV2 fails on a circuit with ry gates
+    # ("Unexpected operand ry"), so every --shots run with EfficientSU2 stops
+    "qiskit-ibm-runtime>=0.37.0,<0.52",
     # <0.18: 0.18.0 bundles a different libgomp than pyscf's wheel, and loading both
     # fails with "cannot allocate memory in static TLS block" (CI, Python 3.11)
     # TODO: fix this

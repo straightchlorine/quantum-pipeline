@@ -10,12 +10,12 @@ dependencies = [
     # [build-system] requires of qiskit-aer 0.17.2
     "setuptools",
     "wheel",
-    "scikit-build>=0.11.0",
+    # scikit-build 1.0 no longer runs aer's setup.py
+    "scikit-build>=0.11.0,<1",
     "cmake!=3.17.1,!=3.17.0",
     "ninja",
     "pybind11>2.6",
-    # conan 1.x needs urllib3 < 2; aer's CMake runs it
-    "conan<2.0.0",
+    # no conan: the image builds with DISABLE_CONAN=ON and Ubuntu's libraries
 ]
 
 [tool.pdm]

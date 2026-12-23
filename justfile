@@ -254,13 +254,14 @@ exports DEST="docker":
     trap 'rm -f .pdm-python' EXIT
     pdm export -f requirements -o "$dest/aer-build-requirements.txt"
 
-# Move every dependency to its newest allowed version (qiskit-aer stays at the override).
+# Move every dependency, transitive ones included, to its newest allowed version
+# (qiskit-aer stays at the override).
 relock:
     #!/usr/bin/env bash
     set -euo pipefail
     export PDM_USE_VENV=false
-    pdm update -G :all --no-sync
-    (cd docker/aer && trap 'rm -f .pdm-python' EXIT && pdm update --no-sync)
+    pdm update -G :all --update-all --no-sync
+    (cd docker/aer && trap 'rm -f .pdm-python' EXIT && pdm update --update-all --no-sync)
     just exports
     just check-locks
 

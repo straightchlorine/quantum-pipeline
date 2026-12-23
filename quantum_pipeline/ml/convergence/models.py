@@ -182,7 +182,6 @@ def build_logistic_regression_classifier(
     preprocessor = ColumnTransformer(transformers=transformers, remainder='drop')
 
     logreg_defaults: dict[str, Any] = {
-        'C': 1.0,
         # compensate for class imbalance (more weight to minority)
         'class_weight': 'balanced',
         'solver': 'lbfgs',
