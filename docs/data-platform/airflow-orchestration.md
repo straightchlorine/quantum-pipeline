@@ -5,7 +5,7 @@ description: "Airflow services, shared config modules and the DAGs that schedule
 
 # Airflow Orchestration
 
-Apache Airflow 3.1.8 orchestrates the data pipeline through four DAGs. The
+Apache Airflow 3.4.1 orchestrates the data pipeline through four DAGs. The
 deployment uses CeleryExecutor with Redis as the message broker and PostgreSQL
 as the metadata database.
 
@@ -18,7 +18,7 @@ For how Airflow fits into the overall architecture, see
 
 All Airflow containers share a base image built from
 [`docker/airflow/Dockerfile`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/docker/airflow/Dockerfile)
-on top of `apache/airflow:3.1.8`. Services are defined in
+on top of `apache/airflow:3.4.1-python3.12`. Services are defined in
 [`compose/docker-compose.ml.yaml`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/compose/docker-compose.ml.yaml)
 using a shared `x-airflow-common` anchor.
 
@@ -44,7 +44,8 @@ The
 [Dockerfile](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/docker/airflow/Dockerfile)
 installs on top of the base Airflow image:
 
-- **OpenJDK 17** - required for SparkSubmitOperator to launch PySpark jobs
+- **Java 17** - required for SparkSubmitOperator to launch PySpark jobs, copied
+  from the Spark image so that the driver and the cluster run the same Java
 - **Docker CE CLI + buildx + compose** - from Docker's official APT repo, for
   the batch generation DAG (the `docker.io` Debian package has a legacy builder
   that fails on permission-restricted build contexts)

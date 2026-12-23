@@ -23,7 +23,7 @@ as `ghcr.io/straightchlorine/quantum-pipeline`, with the same tags.
 | [`straightchlorine/quantum-pipeline:cpu`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/docker/Dockerfile.cpu) | `python:3.12-slim-trixie` | CPU-only simulations |
 | [`straightchlorine/quantum-pipeline:gpu`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/docker/Dockerfile.gpu) | `ubuntu:24.04` (Aer compiled on `nvidia/cuda:12.6.3-devel-ubuntu24.04`) | GPU-accelerated simulations |
 | [`quantum-pipeline-spark`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/docker/Dockerfile.spark) | `apache/spark:4.0.2-python3` | Spark master and worker nodes |
-| [`airflow` (custom)](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/docker/airflow/Dockerfile) | `apache/airflow:3.1.8` | Airflow API server, scheduler, workers, triggerer |
+| [`airflow` (custom)](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/docker/airflow/Dockerfile) | `apache/airflow:3.4.1-python3.12` | Airflow API server, scheduler, workers, triggerer |
 
 ### CPU Image
 
@@ -86,7 +86,7 @@ itself contains no application code or JARs - those are resolved at runtime via
 The Airflow image adds Java 17 (required for Spark job submission), Docker CE CLI
 with buildx and compose plugins (for batch generation DAGs that spawn simulation
 containers), rclone (for R2 sync), and Python dependencies (`apache-airflow-providers-apache-spark`,
-`pyspark`) to the Apache Airflow 3.1.8 base image.
+`pyspark`) to the Apache Airflow 3.4.1 base image.
 
 The `DOCKER_GID` build argument sets the GID of the `docker` group inside the
 container so the Airflow user can access the host Docker socket. Check your host

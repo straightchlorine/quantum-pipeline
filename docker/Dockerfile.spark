@@ -3,7 +3,7 @@ FROM apache/spark:4.0.2-python3@sha256:87e5d6062e955a045b68376bbf97487d5057ecd8f
 USER root
 
 # Replace Python 3.10 with 3.12 to match the Airflow driver
-RUN apt-get update && \
+RUN apt-get update && apt-get upgrade -y && \
     apt-get install -y software-properties-common && \
     add-apt-repository -y ppa:deadsnakes/ppa && \
     apt-get update && \
