@@ -47,6 +47,9 @@ x-airflow-common: &airflow-common
     AIRFLOW__LOGGING__REMOTE_LOGGING: "False"
     AIRFLOW__LOGGING__LOGGING_LEVEL: INFO
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # One run takes every queued asset event. From 3.4 the default is one run per event,
+    # so events that arrive during a run would each start another one.
+    AIRFLOW__SCHEDULER__BATCH_ASSET_EVENTS: "true"
     # Monitoring (used by batch generation script for progress metrics)
     PUSHGATEWAY_URL: "${PUSHGATEWAY_URL:-http://localhost:9091}"
     # StatsD metrics -> statsd-exporter -> Prometheus
@@ -101,7 +104,7 @@ services:
   # --- kafka + schema registry + connect ---
 
   kafka:
-    image: apache/kafka:${KAFKA_VERSION:-4.2.0}
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     container_name: ml-kafka
     restart: unless-stopped
     ports:
@@ -158,7 +161,7 @@ services:
   # the default `delete` cleanup policy. Schema Registry then refuses to start
   # ("Expected cleanup.policy to be 'compact'").
   kafka-init:
-    image: apache/kafka:${KAFKA_VERSION:-4.2.0}
+    image: apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
     container_name: ml-kafka-init
     restart: "no"
     depends_on:
@@ -178,7 +181,7 @@ services:
       - quantum-net
 
   schema-registry:
-    image: confluentinc/cp-schema-registry:${SCHEMA_REGISTRY_VERSION:-8.2.0}
+    image: confluentinc/cp-schema-registry:8.2.5@sha256:715c18240422d3c43c17b983ae9e9a0f755546d4a780b948e8782c45a1b10750
     container_name: ml-schema-registry
     restart: unless-stopped
     depends_on:
@@ -205,7 +208,7 @@ services:
   # --- redpanda connect ---
 
   redpanda-connect:
-    image: docker.redpanda.com/redpandadata/connect
+    image: docker.redpanda.com/redpandadata/connect:4.124.0@sha256:9c6d280b7d89c8730c301552f6d8531c9162c9ad184ba1cf49d749d0ae76fa03
     container_name: ml-redpanda-connect
     restart: on-failure
     ports:
@@ -237,7 +240,7 @@ services:
   # --- garage (s3-compatible storage) ---
 
   garage:
-    image: dxflrs/garage:${GARAGE_VERSION:-v2.2.0}
+    image: dxflrs/garage:v2.2.0@sha256:45a61ce3f7c9c24fc23d9ed2b09b27ed560ab87b34605d175d5c588f539c24e4
     container_name: ml-garage
     restart: unless-stopped
     ports:
@@ -316,7 +319,7 @@ services:
   # --- airflow (3.x with CeleryExecutor) ---
 
   postgres:
-    image: postgres:${POSTGRES_VERSION:-16-alpine}
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     container_name: ml-postgres
     environment:
       POSTGRES_USER: ${AIRFLOW_POSTGRES_USER:-airflow}
@@ -334,7 +337,7 @@ services:
     restart: on-failure
 
   redis:
-    image: redis:7.2-bookworm
+    image: redis:7.2.17-bookworm@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5
     container_name: ml-redis
     expose:
       - 6379
@@ -455,7 +458,7 @@ services:
   # --- mlflow experiment tracking ---
 
   mlflow:
-    image: ghcr.io/mlflow/mlflow:${MLFLOW_VERSION:-v3.10.1}-full
+    image: ghcr.io/mlflow/mlflow:v3.19.0-full@sha256:12f5b73739987707dd1aad93c2d8b7d6cac0a12afd3562d183ecfc38ac4b216b
     container_name: ml-mlflow
     restart: unless-stopped
     depends_on:
@@ -491,7 +494,7 @@ services:
   # --- monitoring exporters ---
 
   airflow-statsd-exporter:
-    image: prom/statsd-exporter:latest
+    image: prom/statsd-exporter:v0.31.0@sha256:1d5d341c4eb7abdd3445a3f85c3d498402b676ad29b4cf0421f5d280943871ab
     container_name: ml-airflow-statsd
     ports:
       - "9102:9102"
@@ -501,7 +504,7 @@ services:
     restart: on-failure
 
   postgres-exporter:
-    image: prometheuscommunity/postgres-exporter:latest
+    image: prometheuscommunity/postgres-exporter:v0.21.1@sha256:3b8e05a84282cd1199ad2fb6c66f362738bf4c68c1547d8f4226a34a7dd6d8d7
     container_name: ml-postgres-exporter
     environment:
       DATA_SOURCE_NAME: "postgresql://${AIRFLOW_POSTGRES_USER:-airflow}:${AIRFLOW_POSTGRES_PASSWORD:-airflow}@postgres:5432/${AIRFLOW_POSTGRES_DB:-airflow}?sslmode=disable"
@@ -515,7 +518,7 @@ services:
     restart: on-failure
 
   redis-exporter:
-    image: oliver006/redis_exporter:latest
+    image: oliver006/redis_exporter:v1.100.0@sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9
     container_name: ml-redis-exporter
     environment:
       REDIS_ADDR: "redis://redis:6379"
@@ -529,7 +532,7 @@ services:
     restart: on-failure
 
   nvidia-gpu-exporter:
-    image: utkuozdemir/nvidia_gpu_exporter:1.2.0
+    image: utkuozdemir/nvidia_gpu_exporter:2.2.0@sha256:f15ad30a2f0176bfe4a16f1218c9a4a1e42fbf962ed701b0ad7b1250148ef5f9
     container_name: ml-gpu-exporter
     runtime: nvidia
     environment:
