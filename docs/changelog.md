@@ -31,6 +31,10 @@ why the run stopped. Read the breaking changes before you upgrade.
 - **Python API.** `VQERunner` arguments after `basis_set` and `VQESolver` arguments after
   `backend_config` are keyword-only. `VQESolver` takes `max_steps` instead of `max_iterations`;
   `VQERunner` still accepts the old name, with a warning.
+- **ML stack.** Airflow moves from 3.1.8 to 3.4.1 and MLflow from 3.10.1 to 3.19.0. Both migrate
+  their database on the first start and cannot go back, so back up the PostgreSQL volume, then
+  start with `just up --build`. The `*_VERSION` settings in `.env` are gone; every image is now
+  pinned in the compose files.
 
 ### New
 
@@ -56,8 +60,18 @@ why the run stopped. Read the breaking changes before you upgrade.
 - `--log-level` now applies to every log line. Some lines ignored it.
 - `--retries` and `--retry-delay` are read as numbers. Before, passing `--retries` made every
   Kafka send fail, and `--retry-delay` broke the first retry.
+- `--shots` runs with the default ansatz stopped with "Unexpected operand ry" when
+  `qiskit-ibm-runtime` 0.52 or newer was installed. The package now asks for an older one.
 - A bad `--molecule-index`, `--seed`, `--file` or `--load` now gives one error line and exit
   code 2, not a traceback.
+
+### Security
+
+- The locked dependencies and the CPU and GPU images are updated and carry no known vulnerability
+  that has a fix. Three of them were in `orjson`, now replaced by its maintained fork `meteorjson`.
+- The ML stack's images are updated and pinned by digest. Airflow 3.1.8 had 44 known
+  vulnerabilities, 3.4.1 has none; what is left in that image comes mostly with Spark 4.0.2.
+- The published images are built with current system packages every time, not with cached ones.
 
 ---
 ## [2.5.2](https://github.com/straightchlorine/quantum-pipeline/releases/tag/2.5.2)
