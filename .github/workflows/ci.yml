@@ -37,8 +37,9 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pdm
+          # no restore-keys: an older cache holds old index pages, and pdm then cannot
+          # find releases newer than those pages
           key: ${{ runner.os }}-pdm-3.12-${{ hashFiles('pdm.lock') }}
-          restore-keys: ${{ runner.os }}-pdm-3.12-
 
       - name: Install project from the lock
         # --frozen-lockfile stops the lockfile being rewritten against pyproject
@@ -103,7 +104,6 @@ jobs:
         with:
           path: ~/.cache/pdm
           key: ${{ runner.os }}-pdm-${{ matrix.python-version }}-${{ hashFiles('pdm.lock') }}
-          restore-keys: ${{ runner.os }}-pdm-${{ matrix.python-version }}-
 
       - name: Install project from the lock
         if: ${{ !matrix.pip }}

@@ -104,6 +104,7 @@ jobs:
           load: true
           tags: quantum-pipeline:pr-gpu
           cache-from: type=registry,ref=ghcr.io/${{ github.repository }}:buildcache-gpu
+          no-cache-filters: runtime
 
       # The release's smoke test (publish-docker-gpu.yml), run before anything is pushed.
       - name: Smoke-test the image

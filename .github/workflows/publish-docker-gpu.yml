@@ -130,6 +130,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache-gpu
           cache-to: type=registry,ref=${{ env.GHCR_IMAGE }}:buildcache-gpu,mode=max
+          # always rebuilt: a cached apt-get upgrade ships old system packages
+          no-cache-filters: runtime
 
       - name: Verify digest is present
         env:
@@ -268,7 +270,7 @@ jobs:
       - name: Upload report to Security tab
         if: steps.scan.outcome == 'success'
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-results.sarif
           category: trivy-gpu
