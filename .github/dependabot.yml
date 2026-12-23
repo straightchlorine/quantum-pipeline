@@ -41,9 +41,13 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
-      # Airflow 3.1.8 and Spark 4.0.2 (matching the GPU host) are held
-      # TODO: test more modern versions of each
+      # A new Airflow minor changes the base image and DAG behaviour: test it on the GPU host
       - dependency-name: apache/airflow
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+      # Spark 4.0.2 is held: the Airflow driver, the cluster and the Iceberg runtime move together
+      # TODO: test a newer version
       - dependency-name: apache/spark
       # CPU and GPU images stay on Python 3.12 / Ubuntu 24.04 LTS
       # (the GPU venv is copied between stages built on the same Python)
@@ -54,3 +58,26 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
+
+  - package-ecosystem: docker-compose
+    directory: /compose
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types:
+          - patch
+          - minor
+    labels:
+      - docker
+    open-pull-requests-limit: 5
+    ignore:
+      # built locally, not in a registry
+      - dependency-name: "quantum-pipeline*"
+      # a new major of a store or broker can need its data migrated
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major

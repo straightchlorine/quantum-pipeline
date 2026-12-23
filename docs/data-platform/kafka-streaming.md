@@ -5,7 +5,7 @@ description: "Kafka topic design, the KRaft cluster, Schema Registry, producer s
 
 # Kafka Streaming
 
-Apache Kafka 4.2.0 handles real-time ingestion of VQE simulation results,
+Apache Kafka 4.4.0 handles real-time ingestion of VQE simulation results,
 decoupling producers from consumers with durable, ordered delivery. Kafka runs
 in KRaft mode (no ZooKeeper dependency).
 
@@ -40,7 +40,7 @@ The full Kafka service definition is in
 
 ## Schema Registry
 
-Confluent Schema Registry 8.2.0 manages Avro schema lifecycle with automatic
+Confluent Schema Registry 8.2.5 manages Avro schema lifecycle with automatic
 versioning. The default compatibility mode is `BACKWARD`. The registry stores
 schemas on the internal `_schemas` topic.
 

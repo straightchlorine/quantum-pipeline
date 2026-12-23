@@ -28,6 +28,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates git build-essential \
     python3.12-venv python3-dev libopenblas-dev liblapack-dev \
+    nlohmann-json3-dev libspdlog-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Compile aer. Side venv, so that it does not reach the image.
@@ -47,8 +48,10 @@ RUN python3.12 -m venv /opt/aerbuild && \
 
 WORKDIR /tmp/qiskit-aer
 
-# on PATH: aer's CMake runs the venv's conan to fetch deps
+# DISABLE_CONAN: aer takes nlohmann_json and spdlog from Ubuntu instead of
+# downloading them with conan 1, which needs an urllib3 with known vulnerabilities.
 RUN PATH="/opt/aerbuild/bin:$PATH" python ./setup.py bdist_wheel -- \
+    -DDISABLE_CONAN=ON \
     -DAER_THRUST_BACKEND=CUDA \
     -DAER_CUDA_ARCH="${CUDA_ARCH}" \
     -DCMAKE_VERBOSE_MAKEFILE=false \
@@ -81,7 +84,7 @@ RUN pip install --no-cache-dir --no-deps . && pip uninstall -y pip
 # Aer carries its CUDA runtime and the NVIDIA container toolkit injects the driver's
 # libcuda, so no CUDA base is needed.
 # =============================================================================
-FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+FROM ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 

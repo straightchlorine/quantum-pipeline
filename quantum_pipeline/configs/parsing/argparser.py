@@ -524,12 +524,10 @@ class QuantumPipelineArgParser:
                         )
                     if args.sasl_kerberos_domain_name is not None:
                         self.parser.error(f'Cannot use GSSAPI options with {args.sasl_mechanism}')
-                elif args.sasl_mechanism == 'GSSAPI':
-                    if (
-                        args.sasl_plain_username is not None
-                        or args.sasl_plain_password is not None
-                    ):
-                        self.parser.error('Cannot use PLAIN/SCRAM options with GSSAPI')
+                elif args.sasl_mechanism == 'GSSAPI' and (
+                    args.sasl_plain_username is not None or args.sasl_plain_password is not None
+                ):
+                    self.parser.error('Cannot use PLAIN/SCRAM options with GSSAPI')
 
     def parse_args(self) -> argparse.Namespace:
         args = self.parser.parse_args()

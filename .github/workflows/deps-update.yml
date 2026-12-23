@@ -31,7 +31,7 @@ jobs:
         uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37 # v4.6
         with:
           python-version: "3.12"
-          version: "2.29.2" # keep equal to ci.yml
+          version: "2.29.8" # keep equal to ci.yml
 
       - name: Install just
         run: |
@@ -69,7 +69,7 @@ jobs:
           cat "$RUNNER_TEMP/pins-diff.md"
 
       - name: Open or update the PR
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ secrets.RELOCK_TOKEN }}
           branch: deps/weekly-relock

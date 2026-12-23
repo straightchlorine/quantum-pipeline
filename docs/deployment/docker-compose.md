@@ -118,10 +118,10 @@ docker compose --env-file .env -f compose/docker-compose.ml.yaml ps
 
 | Service | Image | Port(s) | Description |
 |---|---|---|---|
-| `kafka` | `apache/kafka:4.2.0` | 9092 (internal), 9094 (external) | Message broker with KRaft mode |
-| `kafka-init` | `apache/kafka:4.2.0` | - | One-shot: creates the `_schemas` and results topics, then exits |
-| `schema-registry` | `confluentinc/cp-schema-registry:8.2.0` | 8081 | Avro schema management |
-| `redpanda-connect` | `docker.redpanda.com/redpandadata/connect` | 4195 (HTTP API: health, metrics) | S3 sink streaming from Kafka to object storage (`S3_ENDPOINT`) |
+| `kafka` | `apache/kafka:4.4.0` | 9092 (internal), 9094 (external) | Message broker with KRaft mode |
+| `kafka-init` | `apache/kafka:4.4.0` | - | One-shot: creates the `_schemas` and results topics, then exits |
+| `schema-registry` | `confluentinc/cp-schema-registry:8.2.5` | 8081 | Avro schema management |
+| `redpanda-connect` | `docker.redpanda.com/redpandadata/connect:4.124.0` | 4195 (HTTP API: health, metrics) | S3 sink streaming from Kafka to object storage (`S3_ENDPOINT`) |
 
 Kafka runs in KRaft mode (no ZooKeeper). Schema Registry manages Avro schemas.
 Redpanda Connect replaces the older Kafka Connect + S3 Sink connector setup, streaming
@@ -192,8 +192,8 @@ with external S3 storage.
 | `airflow-worker` | Custom (docker/airflow) | - | Celery task execution |
 | `airflow-triggerer` | Custom (docker/airflow) | - | Deferred task execution |
 | `airflow-init` | Custom (docker/airflow) | - | Database migration, user creation, Spark connection |
-| `postgres` | `postgres:16-alpine` | - (internal only) | Airflow + MLflow metadata database (see note below) |
-| `redis` | `redis:7.2-bookworm` | 6379 (internal only) | Celery broker |
+| `postgres` | `postgres:16.16-alpine` | - (internal only) | Airflow + MLflow metadata database (see note below) |
+| `redis` | `redis:7.2.17-bookworm` | 6379 (internal only) | Celery broker |
 
 
 The Airflow common environment also configures rclone remotes for Garage and
@@ -234,7 +234,7 @@ the compose Garage.
 
 | Service | Image | Port(s) | Description |
 |---|---|---|---|
-| `mlflow` | `ghcr.io/mlflow/mlflow:v3.10.1-full` | 5000 | Experiment tracking and artifact storage |
+| `mlflow` | `ghcr.io/mlflow/mlflow:v3.19.0-full` | 5000 | Experiment tracking and artifact storage |
 
 MLflow uses PostgreSQL for the backend store and the object store at
 `S3_ENDPOINT` for artifact storage (`s3://mlflow-artifacts/`).
@@ -245,15 +245,13 @@ These services expose Prometheus metrics for scraping by an external monitoring 
 
 | Service | Image | Port(s) | Description |
 |---|---|---|---|
-| `airflow-statsd-exporter` | `prom/statsd-exporter` | 9102 (metrics), 9125/udp (StatsD) | Converts Airflow StatsD metrics to Prometheus format |
-| `postgres-exporter` | `prometheuscommunity/postgres-exporter` | 9187 | PostgreSQL metrics |
-| `redis-exporter` | `oliver006/redis_exporter` | 9121 | Redis metrics |
-| `nvidia-gpu-exporter` | `utkuozdemir/nvidia_gpu_exporter:1.2.0` | 9835 | NVIDIA GPU utilization, memory, temperature |
+| `airflow-statsd-exporter` | `prom/statsd-exporter:v0.31.0` | 9102 (metrics), 9125/udp (StatsD) | Converts Airflow StatsD metrics to Prometheus format |
+| `postgres-exporter` | `prometheuscommunity/postgres-exporter:v0.21.1` | 9187 | PostgreSQL metrics |
+| `redis-exporter` | `oliver006/redis_exporter:v1.100.0` | 9121 | Redis metrics |
+| `nvidia-gpu-exporter` | `utkuozdemir/nvidia_gpu_exporter:2.2.0` | 9835 | NVIDIA GPU utilization, memory, temperature |
 
-Some of the images above float on an unpinned or `latest` tag: Redpanda Connect and
-the StatsD, PostgreSQL, and Redis exporters. A redeploy can pull a newer image and
-change behavior, so pin these to specific versions before any long-running data
-generation.
+Every image above is pinned in the compose file by version and digest, so a redeploy
+runs the same images. To use another version, change the tag and the digest there.
 
 ### Batch Simulation Containers
 

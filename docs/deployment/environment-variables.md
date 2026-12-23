@@ -49,7 +49,6 @@ Environment variables for IBM Quantum cloud backend. Only needed if running VQE 
 
 | Variable | Default | Description |
 |---|---|---|
-| `KAFKA_VERSION` | `4.2.0` | Apache Kafka Docker image tag. |
 | `KAFKA_SERVERS` | `kafka:9092` | Kafka bootstrap servers. Also read by the CLI entrypoint at runtime - when set, overrides the `--servers` flag. |
 | `KAFKA_EXTERNAL_HOST_IP` | `localhost` | IP/hostname for external Kafka access. |
 | `KAFKA_EXTERNAL_PORT` | `9094` | External Kafka listener port. |
@@ -64,7 +63,6 @@ Environment variables for IBM Quantum cloud backend. Only needed if running VQE 
 
 | Variable | Default | Description |
 |---|---|---|
-| `SCHEMA_REGISTRY_VERSION` | `8.2.0` | Docker image tag. |
 | `SCHEMA_REGISTRY_TOPIC` | `_schemas` | Internal Kafka topic for schema storage. |
 | `SCHEMA_REGISTRY_HOSTNAME` | `schema-registry` | Schema Registry hostname. |
 | `SCHEMA_REGISTRY_PORT` | `8081` | HTTP listener port. |
@@ -74,7 +72,6 @@ Environment variables for IBM Quantum cloud backend. Only needed if running VQE 
 
 | Variable | Default | Description |
 |---|---|---|
-| `GARAGE_VERSION` | `v2.2.0` | Garage Docker image tag. |
 | `GARAGE_S3_API_PORT` | `3901` | S3 API port. |
 | `GARAGE_RPC_PORT` | `3900` | Internal RPC port. |
 | `GARAGE_ADMIN_PORT` | `3903` | Admin API port. |
@@ -93,7 +90,6 @@ Environment variables for IBM Quantum cloud backend. Only needed if running VQE 
 
 | Variable | Default | Description |
 |---|---|---|
-| `AIRFLOW_VERSION` | `3.1.8` | Airflow base image tag. |
 | `AIRFLOW_POSTGRES_USER` | `airflow` | PostgreSQL username. |
 | `AIRFLOW_POSTGRES_PASSWORD` | `airflow-password` | PostgreSQL password. |
 | `AIRFLOW_POSTGRES_DB` | `airflow` | PostgreSQL database name. |
@@ -108,13 +104,11 @@ Environment variables for IBM Quantum cloud backend. Only needed if running VQE 
 | `AIRFLOW_ADMIN_FIRSTNAME` | `Admin` | Admin user first name. |
 | `AIRFLOW_ADMIN_LASTNAME` | `User` | Admin user last name. |
 | `AIRFLOW_ADMIN_EMAIL` | `admin@example.com` | Admin user email. |
-| `POSTGRES_VERSION` | `16-alpine` | PostgreSQL Docker image tag. |
 
 ### Spark Configuration
 
 | Variable | Default | Description |
 |---|---|---|
-| `SPARK_VERSION` | `4.0.2` | Spark version (used in image tags). |
 | `SPARK_MASTER_HOST` | `spark-master` | Spark master hostname. |
 | `SPARK_MASTER_PORT` | `7077` | Spark master RPC port. |
 | `SPARK_WORKER_MEMORY` | `2G` | Memory allocated per Spark worker. |
@@ -125,7 +119,6 @@ Environment variables for IBM Quantum cloud backend. Only needed if running VQE 
 
 | Variable | Default | Description |
 |---|---|---|
-| `MLFLOW_VERSION` | `v3.10.1` | MLflow Docker image tag. |
 | `MLFLOW_PORT` | `5000` | MLflow tracking server port. |
 | `MLFLOW_TRACKING_URI` | `http://localhost:5000` | MLflow tracking server URI. Used by the `quantum_pipeline.ml.tracking` module to locate the tracking server. Not set in `.env.ml.example` (defaults to `http://localhost:5000` in code). |
 

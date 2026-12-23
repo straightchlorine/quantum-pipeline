@@ -1,2 +1,12 @@
-apache-airflow-providers-apache-spark>=5.6.0,<6.0
-pyspark==4.0.2
+# What the image adds to apache/airflow; everything else comes with the base image.
+# Installed with --no-deps --require-hashes, so list every package here.
+#
+# The provider stays on 5.x: 6.x needs pyspark-client, which installs over the files of pyspark.
+apache-airflow-providers-apache-spark==5.6.0 \
+    --hash=sha256:9a7c916d9cc6a5b4b22cdcd53c9a897114951eb542c2991e48d509a67ef31a4b \
+    --hash=sha256:c615a0c0b68e0a9d4a3f717e951c0d7394c74b96fb5bfabe4d574e334034d800
+py4j==0.10.9.9 \
+    --hash=sha256:c7c26e4158defb37b0bb124933163641a2ff6e3a3913f7811b0ddbe07ed61533 \
+    --hash=sha256:f694cad19efa5bd1dee4f3e5270eb406613c974394035e5bfc4ec1aba870b879
+pyspark==4.0.2 \
+    --hash=sha256:938b4a1883383374d331ebfcb5d92debfa1891cf3d7a6d730520a1a2d23f1a90
