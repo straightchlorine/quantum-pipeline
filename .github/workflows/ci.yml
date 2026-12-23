@@ -31,7 +31,7 @@ jobs:
         uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37 # v4.6
         with:
           python-version: "3.12"
-          version: "2.29.2"
+          version: "2.29.8"
 
       - name: Cache PDM packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
