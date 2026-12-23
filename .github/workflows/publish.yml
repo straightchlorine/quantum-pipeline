@@ -102,6 +102,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=raw,value=latest
+            type=raw,value=cpu
 
       - name: Build and push CPU image
         id: build
