@@ -13,6 +13,7 @@ import os
 import sys
 from datetime import date
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -340,3 +341,37 @@ def test_main_gates_each_table_on_its_own_ids(spark, monkeypatch):
     assert writes == [('ml_iteration_features', ['b'], 1), ('ml_run_summary', ['a'], 1)]
     # both id lists are collected before the first write
     assert events == ['ids', 'ids', 'write', 'write']
+
+
+@pytest.mark.parametrize('column', ['absent', 'null', 'set'])
+def test_geometry_scale_reaches_both_tables(spark, column):
+    """vqe_results has no such column before 3.2.0, and nulls in its older rows after."""
+    from pyspark.sql.functions import lit
+
+    sources = _sources(spark)
+    if column != 'absent':
+        scale = lit(1.25 if column == 'set' else None).cast('double')
+        sources['vqe_results'] = sources['vqe_results'].withColumn('geometry_scale', scale)
+
+    df = mlf.build_iteration_features(sources, _ids(spark), TODAY)
+    summary = mlf.build_run_summary(df, TODAY)
+
+    expected = {1.25 if column == 'set' else 1.0}
+    assert {r['geometry_scale'] for r in df.collect()} == expected
+    assert {r['geometry_scale'] for r in summary.collect()} == expected
+
+
+def test_append_adds_only_the_columns_the_table_lacks():
+    spark, frame = MagicMock(), MagicMock()
+    spark.catalog.tableExists.return_value = True
+    # the type of `seed` differs: Spark casts it on append, so the table must stay as it is
+    spark.table.return_value.columns = ['experiment_id', 'seed']
+    frame.dtypes = [('experiment_id', 'string'), ('seed', 'bigint'), ('geometry_scale', 'double')]
+
+    mlf.write_incremental(spark, frame, 'ml_run_summary', [])
+
+    table = f'{mlf.CATALOG_FQN}.ml_run_summary'
+    spark.sql.assert_called_once_with(f'ALTER TABLE {table} ADD COLUMN geometry_scale double')
+    writer = frame.write.format.return_value.option.return_value
+    writer.mode.assert_called_once_with('append')
+    writer.mode.return_value.saveAsTable.assert_called_once_with(table)

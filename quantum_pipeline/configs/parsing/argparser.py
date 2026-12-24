@@ -104,6 +104,14 @@ class QuantumPipelineArgParser:
             help='Freeze the core orbitals before mapping, which saves qubits (LiH 12 to 10). '
             'Their energy is added back to the total energy.',
         )
+        sim_group.add_argument(
+            '--geometry-scale',
+            type=float,
+            default=DEFAULTS['geometry_scale'],
+            help='Dilate every molecule isotropically about its centre of mass by this '
+            'factor, 0.1 to 10.0, before the driver runs (1.0 = the geometry in the data file). '
+            'Multiplies every interatomic distance and preserves every bond angle.',
+        )
 
     def _add_kafka_config(self):
         kafka_group = self.parser.add_argument_group('Kafka Configuration')

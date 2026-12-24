@@ -253,7 +253,7 @@
                 "uid": "eewnvr188581sa"
               },
               "expr": "qp_vqe_iterations_per_second{optimizer=~\"$optimizer\",molecule_symbols=~\"$molecule\",container_type=~\"$container_type\"}",
-              "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+              "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
               "refId": "A"
             }
           ],
@@ -350,7 +350,7 @@
                 "uid": "eewnvr188581sa"
               },
               "expr": "qp_vqe_setup_ratio{container_type=~\"$container_type\"}",
-              "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+              "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
               "refId": "A"
             }
           ],
@@ -447,7 +447,7 @@
                 "uid": "eewnvr188581sa"
               },
               "expr": "qp_vqe_total_time{optimizer=~\"$optimizer\",molecule_symbols=~\"$molecule\",container_type=~\"$container_type\"}",
-              "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+              "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
               "refId": "A"
             }
           ],
@@ -544,7 +544,7 @@
                 "uid": "eewnvr188581sa"
               },
               "expr": "qp_vqe_time_per_iteration{optimizer=~\"$optimizer\",molecule_symbols=~\"$molecule\"}",
-              "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+              "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
               "refId": "A"
             }
           ],
@@ -640,7 +640,7 @@
                 "uid": "eewnvr188581sa"
               },
               "expr": "qp_vqe_iterations_count{optimizer=~\"$optimizer\",molecule_symbols=~\"$molecule\"}",
-              "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+              "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
               "refId": "A"
             }
           ],
@@ -736,7 +736,7 @@
                 "uid": "eewnvr188581sa"
               },
               "expr": "qp_vqe_steps_count{optimizer=~\"$optimizer\",molecule_symbols=~\"$molecule\"}",
-              "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+              "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
               "refId": "A"
             }
           ],
@@ -1361,7 +1361,7 @@
             "uid": "eewnvr188581sa"
           },
           "expr": "qp_vqe_hf_deviation_score{molecule_symbols=~\"$molecule\",optimizer=~\"$optimizer\"}",
-          "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+          "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
           "refId": "A"
         }
       ],
@@ -1457,7 +1457,7 @@
             "uid": "eewnvr188581sa"
           },
           "expr": "qp_vqe_reference_energy{molecule_symbols=~\"$molecule\"}",
-          "legendFormat": "{{molecule_symbols}} HF",
+          "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} HF",
           "refId": "A"
         }
       ],
@@ -1554,7 +1554,7 @@
             "uid": "eewnvr188581sa"
           },
           "expr": "qp_vqe_minimum_energy{molecule_symbols=~\"$molecule\",optimizer=~\"$optimizer\"}",
-          "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+          "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
           "refId": "A"
         }
       ],
@@ -1650,7 +1650,7 @@
             "uid": "eewnvr188581sa"
           },
           "expr": "qp_vqe_energy_error_millihartree{molecule_symbols=~\"$molecule\",optimizer=~\"$optimizer\"}",
-          "legendFormat": "{{molecule_symbols}} / {{optimizer}}",
+          "legendFormat": "{{molecule_symbols}} x{{geometry_scale}} / {{optimizer}}",
           "refId": "A"
         }
       ],

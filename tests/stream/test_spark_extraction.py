@@ -111,6 +111,7 @@ def _build_schema():
             StructField('total_time', DoubleType(), False),
             StructField('performance_start', StringType(), True),
             StructField('performance_end', StringType(), True),
+            StructField('geometry_scale', DoubleType(), True),
             StructField(
                 'molecule',
                 StructType(
@@ -221,6 +222,7 @@ def _record(initial=None, result=None, **top_level):
         'total_time': 11.5,
         'performance_start': None,
         'performance_end': None,
+        'geometry_scale': None,
         'molecule': {
             'molecule_data': {
                 'symbols': ['H', 'H'],
@@ -366,6 +368,13 @@ class TestVQEResults:
     def test_total_energy_without_core_energy(self, transformed):
         row = transformed['vqe_results'].select('total_energy').first()
         assert row['total_energy'] == pytest.approx(-0.435, abs=1e-9)
+
+    def test_geometry_scale_is_kept(self, spark):
+        row = _tables(_frame(spark, _record(geometry_scale=1.25)))['vqe_results'].first()
+        assert row['geometry_scale'] == 1.25
+
+    def test_geometry_scale_is_one_for_records_without_it(self, transformed):
+        assert transformed['vqe_results'].first()['geometry_scale'] == 1.0
 
     def test_nuclear_repulsion_energy_value(self, transformed):
         row = transformed['vqe_results'].select('nuclear_repulsion_energy').first()

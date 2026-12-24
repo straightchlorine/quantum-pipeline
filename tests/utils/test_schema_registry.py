@@ -155,6 +155,15 @@ class TestGetSchema:
             assert json.loads(result) == sample_schema
             assert schema_registry.cache['test-schema'].id == 7
 
+    def test_fetch_schema_by_id_asks_the_registry_once(self, schema_registry, sample_schema_json):
+        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
+            mock_get.return_value.json.return_value = {'schema': sample_schema_json}
+
+            for _ in range(2):
+                assert schema_registry.fetch_schema_by_id(7) == sample_schema_json
+
+            mock_get.assert_called_once_with(f'{schema_registry.url}/schemas/ids/7', timeout=5)
+
     def test_get_schema_registry_down_raises(self, schema_registry):
         """Test that an unreachable registry raises ConnectionError."""
         with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:

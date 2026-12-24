@@ -488,6 +488,8 @@ def transform_quantum_data(df):
         col('performance_start'),
         col('performance_end'),
         col('molecule.molecule_data').alias('molecule_data'),
+        # records from before 3.2.0 have no scale; every one of them ran at 1.0
+        coalesce(col('geometry_scale'), lit(1.0)).alias('geometry_scale'),
         col('processing_timestamp'),
         col('processing_date'),
         col('processing_batch_id'),
@@ -589,6 +591,7 @@ def transform_quantum_data(df):
         coalesce(col('initial_data.ansatz_name'), lit('EfficientSU2')).alias('ansatz_name'),
         coalesce(col('initial_data.init_strategy'), lit('random')).alias('init_strategy'),
         col('initial_data.seed').alias('seed'),
+        col('geometry_scale'),
         col('minimum_energy'),
         # minimum_energy is electronic here, but the Prometheus metric of that name is the total.
         # total_energy is null for the rows written before 3.1.0.

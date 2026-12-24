@@ -103,7 +103,9 @@ groups:
             relativeTimeRange: {from: 600, to: 0}
             datasourceUid: <PROMETHEUS_UID>
             model:
-              expr: qp_vqe_hf_deviation_score
+              # A stretched molecule scores low even when the result is right, so only unscaled runs
+              # count; the empty alternative matches runs from before 3.2.0.
+              expr: qp_vqe_hf_deviation_score{geometry_scale=~"|1.0"}
               intervalMs: 15000
               maxDataPoints: 43200
           - refId: C

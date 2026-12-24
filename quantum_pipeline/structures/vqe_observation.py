@@ -127,6 +127,8 @@ class VQEDecoratedResult:
     vqe_time: np.float64
     total_time: np.float64
     molecule_id: int
+    # Bond-stretch factor already applied to molecule.coords; 1.0 = the data file's geometry.
+    geometry_scale: float = 1.0
 
     # performance monitoring data (optional)
     performance_start: dict | None = None

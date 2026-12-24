@@ -291,6 +291,9 @@ class TestVQEDecoratedResult:
         assert sample_decorated_result.performance_start is None
         assert sample_decorated_result.performance_end is None
 
+    def test_geometry_scale_defaults_to_one(self, sample_decorated_result):
+        assert sample_decorated_result.geometry_scale == 1.0
+
     def test_performance_fields_can_be_set(self, sample_vqe_result, sample_molecule):
         perf_start = {'system': {'cpu': {'percent': 10}}}
         perf_end = {'system': {'cpu': {'percent': 50}}}

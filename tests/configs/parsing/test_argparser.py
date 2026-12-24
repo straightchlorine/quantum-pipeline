@@ -633,6 +633,23 @@ def test_shots_argument(argparser, args, expected):
         assert parsed_args.shots == expected
 
 
+def test_geometry_scale_default(argparser):
+    args = argparser.parser.parse_args(['--file', 'molecule.json'])
+    assert args.geometry_scale == 1.0
+    assert type(args.geometry_scale) is float
+
+
+def test_geometry_scale_explicit(argparser):
+    args = argparser.parser.parse_args(['--file', 'molecule.json', '--geometry-scale', '1.25'])
+    assert args.geometry_scale == 1.25
+
+
+def test_geometry_scale_rejects_non_numbers(argparser):
+    # the range is checked by the runner
+    with pytest.raises(SystemExit):
+        argparser.parser.parse_args(['--file', 'molecule.json', '--geometry-scale', 'abs'])
+
+
 @patch('builtins.open', new_callable=mock_open)
 def test_dump_configuration(mock_file, argparser):
     """Test that configuration is correctly dumped to a JSON file."""

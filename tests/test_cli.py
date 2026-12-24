@@ -34,6 +34,14 @@ def _run(**overrides):
     return mock_runner.call_args.kwargs
 
 
+def test_geometry_scale_forwarded_to_runner():
+    assert _run(geometry_scale=1.25)['geometry_scale'] == 1.25
+
+
+def test_geometry_scale_absent_from_config_defaults_to_one():
+    assert _run()['geometry_scale'] == 1.0
+
+
 def test_freeze_core_forwarded_to_runner():
     assert _run(freeze_core=True)['freeze_core'] is True
 

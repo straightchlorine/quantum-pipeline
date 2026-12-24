@@ -106,15 +106,21 @@ class AvroInterfaceBase(ABC, Generic[T]):
         if magic_byte != bytes([0]):
             raise ValueError(f'Invalid magic byte: {magic_byte!r}. Expected: {bytes([0])!r}')
 
-        # read the schema id
-        bytes_reader.read(4)
+        writer_id = int.from_bytes(bytes_reader.read(4), byteorder='big')
 
-        # parse the schema and deserialize the object
         schema = self.schema
-        parsed_schema = avro.schema.parse(
+        reader_schema = avro.schema.parse(
             json.dumps(schema) if isinstance(schema, dict) else schema
         )
-        reader = DatumReader(parsed_schema)
+
+        # A message from another version has other fields. It decodes only with the schema it was
+        # written with; Avro then fills in the defaults of the fields it lacks.
+        writer_schema = reader_schema
+        cached = self.registry.cache.get(self.SCHEMA_NAME)
+        if cached is None or cached.id != writer_id:
+            writer_schema = avro.schema.parse(self.registry.fetch_schema_by_id(writer_id))
+
+        reader = DatumReader(writer_schema, reader_schema)
         decoder = BinaryDecoder(bytes_reader)
         return self.deserialize(cast('dict[str, Any]', reader.read(decoder)))
 
@@ -459,6 +465,8 @@ class VQEDecoratedResultInterface(AvroInterfaceBase[VQEDecoratedResult]):
                 {'name': 'molecule_id', 'type': 'int'},
                 {'name': 'performance_start', 'type': ['null', 'string'], 'default': None},
                 {'name': 'performance_end', 'type': ['null', 'string'], 'default': None},
+                # records from before 3.2.0 have no such field; every one of them ran unscaled
+                {'name': 'geometry_scale', 'type': 'double', 'default': 1.0},
             ],
         }
         self.registry.register_schema(self.SCHEMA_NAME, deepcopy(schema))
@@ -478,6 +486,7 @@ class VQEDecoratedResultInterface(AvroInterfaceBase[VQEDecoratedResult]):
             if obj.performance_start
             else None,
             'performance_end': json.dumps(obj.performance_end) if obj.performance_end else None,
+            'geometry_scale': float(obj.geometry_scale),
         }
 
     def deserialize(self, data: dict[str, Any]) -> VQEDecoratedResult:
@@ -506,6 +515,7 @@ class VQEDecoratedResultInterface(AvroInterfaceBase[VQEDecoratedResult]):
             vqe_time=float64(data['vqe_time']),
             total_time=float64(data['total_time']),
             molecule_id=int(data['molecule_id']),
+            geometry_scale=float(data.get('geometry_scale', 1.0)),
             performance_start=performance_start,
             performance_end=performance_end,
         )

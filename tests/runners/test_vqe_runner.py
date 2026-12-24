@@ -1,3 +1,4 @@
+import contextlib
 import json
 from unittest.mock import ANY, MagicMock, Mock, patch
 
@@ -5,6 +6,7 @@ import numpy as np
 import pytest
 from kafka.errors import KafkaError
 from pyscf import lib
+from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
@@ -40,6 +42,9 @@ def _mock_result(iteration_list=None, optimal_parameters=None):
     result.initial_data.hamiltonian = Mock()
     result.initial_data.ansatz = Mock()
     return result
+
+
+H2 = {'symbols': ['H', 'H'], 'coords': [[0.0, 0.0, 0.0], [0.0, 0.0, 0.7414]]}
 
 
 class TestVQERunner:
@@ -180,6 +185,17 @@ class TestVQERunner:
     def test_alias_and_max_steps_together_are_rejected(self):
         with pytest.raises(InvalidSolverConfigError, match='deprecated alias'):
             VQERunner(filepath='/path/to/molecules.xyz', max_steps=5, max_iterations=7)
+
+    @pytest.mark.parametrize(
+        'scale', [0, 0.09, 10.01, None, float('nan'), float('inf'), True, '1.25']
+    )
+    def test_geometry_scale_outside_the_range_is_rejected(self, scale):
+        with pytest.raises(InvalidSolverConfigError, match='geometry_scale'):
+            VQERunner(filepath='/path/to/molecules.xyz', geometry_scale=scale)
+
+    @pytest.mark.parametrize('scale', [0.1, 10.0])
+    def test_geometry_scale_accepts_the_range_ends(self, scale):
+        assert VQERunner(filepath='/x.json', geometry_scale=scale).geometry_scale == scale
 
     def test_convergence_mode_leaves_the_step_budget_unset(self):
         """The default applies only outside convergence mode: the pair is mutually exclusive,
@@ -341,6 +357,65 @@ class TestVQERunner:
             mock_load.assert_called_once_with(str(single_molecule_file))
             mock_validate.assert_called_once_with('sto3g')
             assert molecules == [mock_molecule]
+
+    @staticmethod
+    def _run_with_scale(tmp_path, molecules, **kwargs):
+        """Run the batch loop on a real file; return the runner and the molecules it processed."""
+        path = tmp_path / 'molecules.json'
+        path.write_text(json.dumps(molecules))
+        runner = VQERunner(filepath=str(path), basis_set='sto3g', **kwargs)
+
+        # RuntimeError: raised at the end when a molecule failed
+        with (
+            patch.object(runner, '_process_molecule') as process,
+            contextlib.suppress(RuntimeError),
+        ):
+            runner.run()
+
+        return runner, {call.args[0]: call.args[1] for call in process.call_args_list}
+
+    def test_run_applies_the_geometry_scale(self, tmp_path):
+        _, processed = self._run_with_scale(tmp_path, [H2], geometry_scale=1.5)
+
+        coords = np.asarray(processed[0].coords, dtype=float)
+        assert float(np.linalg.norm(coords[1] - coords[0])) == pytest.approx(1.1121, abs=1e-12)
+
+    def test_molecule_that_cannot_be_scaled_fails_alone(self, tmp_path):
+        broken = {**H2, 'masses': [1.008]}
+        runner, processed = self._run_with_scale(tmp_path, [broken, H2], geometry_scale=1.25)
+
+        assert runner._failed == [0]
+        assert list(processed) == [1]
+
+    def test_whole_number_scale_has_the_same_name_as_the_float(self):
+        runner = VQERunner(filepath='/path/to/molecules.json', geometry_scale=1)
+        assert str(runner.geometry_scale) == '1.0'
+
+    def test_unconverged_hartree_fock_is_an_error(self):
+        # HF at three times its bond length: the SCF does not converge at STO-3G
+        runner = VQERunner(filepath='/path/to/molecules.json', basis_set='sto3g', geometry_scale=3)
+        stretched = MoleculeInfo(symbols=['F', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 2.7504)])
+        with pytest.raises(ValueError, match='did not converge'):
+            runner.provide_hamiltonian(stretched)
+
+    def test_process_molecule_records_the_geometry_scale(self, single_molecule_file):
+        runner = VQERunner(
+            filepath=str(single_molecule_file), basis_set='sto3g', geometry_scale=1.25
+        )
+        runner.molecule_names = ['H2']
+        run = Mock(
+            hamiltonian_time=0.1, mapping_time=0.1, vqe_time=0.1, hf_reference_energy=-1.117
+        )
+        run.result = Mock(
+            total_energy=-1.0, iteration_list=[], step_list=[], optimal_parameters=[]
+        )
+        with (
+            patch.object(runner, 'run_vqe', return_value=run),
+            patch.object(runner, '_collect_hf_deviation_metrics', return_value={}),
+            patch.object(runner, '_build_metrics_data', return_value={}),
+        ):
+            decorated = runner._process_molecule(0, Mock())
+        assert decorated.geometry_scale == 1.25
 
     def test_load_molecules_error(self, invalid_molecule_file):
         """Test error handling during molecule loading with invalid file."""
@@ -1191,9 +1266,12 @@ class TestStreamResultDeadLetter:
         assert runner._stream_result(Mock(), 3) is False
         assert runner._undelivered == [3]
 
-        spooled = tmp_path / 'undelivered' / 'molecule_3.json'
+        spooled = tmp_path / 'undelivered' / 'molecule_3_s1.0.json'
         assert spooled.exists()
-        assert json.loads(spooled.read_text()) == {'molecule_id': 3, 'energy': -1.0}
+        assert json.loads(spooled.read_text()) == {
+            'molecule_id': 3,
+            'energy': -1.0,
+        }
 
     def test_failed_send_without_producer_still_spools(self, tmp_path, monkeypatch):
         """Broker down at init leaves no producer, but the result must still reach disk."""
@@ -1215,5 +1293,5 @@ class TestStreamResultDeadLetter:
 
         assert runner._undelivered == [0]
         assert runner._producer is None
-        spooled = tmp_path / 'undelivered' / 'molecule_0.json'
+        spooled = tmp_path / 'undelivered' / 'molecule_0_s1.0.json'
         assert json.loads(spooled.read_text()) == {'molecule_id': 0}

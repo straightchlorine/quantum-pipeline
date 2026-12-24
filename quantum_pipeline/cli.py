@@ -59,6 +59,7 @@ def execute_simulation(**kwargs):
         kafka_config=kwargs['kafka_config'] if kwargs['kafka'] else None,
         backend_config=kwargs['backend_config'],
         molecule_index=kwargs.get('molecule_index'),
+        geometry_scale=kwargs.get('geometry_scale', 1.0),
     )
     runner.run()
 

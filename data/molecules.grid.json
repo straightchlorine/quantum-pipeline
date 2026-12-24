@@ -1,0 +1,203 @@
+[
+  {
+    "name": "H2",
+    "symbols": ["H", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.7414]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [1.008, 1.008],
+    "expected_qubits": 4,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 0.7414,
+    "reference": "NIST diatomic spectroscopy",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "H3+",
+    "symbols": ["H", "H", "H"],
+    "coords": [
+      [0.0, 0.504373, 0.0],
+      [-0.4368, -0.252187, 0.0],
+      [0.4368, -0.252187, 0.0]
+    ],
+    "multiplicity": 1,
+    "charge": 1,
+    "units": "angstrom",
+    "masses": [1.008, 1.008, 1.008],
+    "expected_qubits": 6,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 0.8736,
+    "bond_angle_degrees": 60.0,
+    "reference": "Ab initio D3h equilibrium, 1.6509 a0",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "LiH",
+    "symbols": ["Li", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 1.5949]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [6.94, 1.008],
+    "expected_qubits": 10,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 1.5949,
+    "reference": "Herzberg, Molecular Spectra and Molecular Structure",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "BH",
+    "symbols": ["B", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 1.2324]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [10.81, 1.008],
+    "expected_qubits": 10,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 1.2324,
+    "reference": "NIST diatomic spectroscopy",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "HF",
+    "symbols": ["F", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.9168]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [18.998403163, 1.008],
+    "expected_qubits": 10,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 0.9168,
+    "reference": "NIST diatomic spectroscopy",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "OH-",
+    "symbols": ["O", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.964]
+    ],
+    "multiplicity": 1,
+    "charge": -1,
+    "units": "angstrom",
+    "masses": [15.999, 1.008],
+    "expected_qubits": 10,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 0.964,
+    "reference": "Experimental, shorter than the OH radical 0.9697 A",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "BeH2",
+    "symbols": ["Be", "H", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 1.3264],
+      [0.0, 0.0, -1.3264]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [9.0121831, 1.008, 1.008],
+    "expected_qubits": 12,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 1.3264,
+    "bond_angle_degrees": 180.0,
+    "reference": "CCSD(T), Dunning basis sets",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "NH2-",
+    "symbols": ["N", "H", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.804554, 0.652678],
+      [0.0, -0.804554, 0.652678]
+    ],
+    "multiplicity": 1,
+    "charge": -1,
+    "units": "angstrom",
+    "masses": [14.007, 1.008, 1.008],
+    "expected_qubits": 12,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 1.036,
+    "bond_angle_degrees": 101.9,
+    "reference": "Experimental C2v equilibrium",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "H2O",
+    "symbols": ["O", "H", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.757684, 0.586895],
+      [0.0, -0.757684, 0.586895]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [15.999, 1.008, 1.008],
+    "expected_qubits": 12,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 0.9584,
+    "bond_angle_degrees": 104.478,
+    "reference": "NIST Webbook, microwave spectroscopy",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "NH3",
+    "symbols": ["N", "H", "H", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.937717, -0.381628],
+      [-0.812087, -0.468859, -0.381628],
+      [0.812087, -0.468859, -0.381628]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [14.007, 1.008, 1.008, 1.008],
+    "expected_qubits": 14,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 1.0124,
+    "bond_angle_degrees": 106.67,
+    "reference": "NIST Webbook, microwave spectroscopy",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "BH3",
+    "symbols": ["B", "H", "H", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 1.19, 0.0],
+      [-1.03057, -0.595, 0.0],
+      [1.03057, -0.595, 0.0]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [10.81, 1.008, 1.008, 1.008],
+    "expected_qubits": 14,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "experimental_bond_length_angstrom": 1.19,
+    "bond_angle_degrees": 120.0,
+    "reference": "CCSD(T) D3h equilibrium",
+    "scales": [1.0, 1.25, 1.5]
+  }
+]

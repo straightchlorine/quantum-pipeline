@@ -71,7 +71,8 @@ RAW_SCHEMA = """
     vqe_time double,
     total_time double,
     performance_start string,
-    performance_end string
+    performance_end string,
+    geometry_scale double
 """
 
 

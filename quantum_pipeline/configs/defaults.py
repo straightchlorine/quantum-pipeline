@@ -32,6 +32,7 @@ DEFAULTS: dict[str, Any] = {
     'ansatz_type': 'EfficientSU2',
     'seed': None,
     'init_strategy': 'random',
+    'geometry_scale': 1.0,
     # Off by default:
     # a frozen core changes the qubit count and the electronic energy (LiH by 7.80 Ha), **doesn't**
     # compare with measurements when it's on.

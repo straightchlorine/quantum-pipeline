@@ -309,6 +309,33 @@ class TestPrometheusExport:
         # Verify headers
         assert call_args[1]['headers']['Content-Type'] == 'text/plain'
 
+    @pytest.mark.parametrize(
+        ('scale', 'group'),
+        [(1.0, '/molecule/H2/optimizer/COBYLA'), (1.25, '/optimizer/COBYLA/geometry_scale/1.25')],
+    )
+    @patch('requests.post')
+    def test_only_scaled_runs_get_a_group_of_their_own(
+        self, mock_post, scale, group, temp_metrics_dir
+    ):
+        mock_post.return_value.status_code = 200
+        monitor = PerformanceMonitor(
+            enabled=True, pushgateway_url='http://test:9091', metrics_dir=temp_metrics_dir
+        )
+
+        monitor.export_vqe_metrics_immediate(
+            {
+                'molecule_symbols': 'H2',
+                'optimizer': 'COBYLA',
+                'total_time': 1.0,
+                'geometry_scale': scale,
+            }
+        )
+
+        url = mock_post.call_args[0][0]
+        body = mock_post.call_args[1]['data']
+        assert url.endswith(group)
+        assert f'geometry_scale="{scale}"' in body
+
     @patch('requests.post')
     def test_export_vqe_metrics_json_format_skips_pushgateway(self, mock_post, temp_metrics_dir):
         """Test VQE metrics are not pushed when the export format excludes prometheus."""

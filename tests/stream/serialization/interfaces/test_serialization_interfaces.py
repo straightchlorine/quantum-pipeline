@@ -1,7 +1,9 @@
+import io
 import json
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
+import avro.io
 import avro.schema
 import numpy as np
 from qiskit.circuit import QuantumCircuit
@@ -155,6 +157,7 @@ class TestAvroInterfaceBase(unittest.TestCase):
 
         mock_result = Mock()
         mock_result.value = 42
+        self.registry.fetch_schema_by_id = Mock()
 
         with (
             patch.object(self.interface, 'deserialize', return_value=mock_result),
@@ -171,6 +174,38 @@ class TestAvroInterfaceBase(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             self.interface.from_avro_bytes(test_bytes)
+
+
+class TestDecodingOlderMessages(unittest.TestCase):
+    """A message from an older version decodes with the schema named by the id in its header."""
+
+    def test_missing_field_gets_its_default(self):
+        scale = {'name': 'geometry_scale', 'type': 'double', 'default': 1.0}
+        old = {'type': 'record', 'name': 'Sample', 'fields': [{'name': 'value', 'type': 'int'}]}
+        new = {**old, 'fields': [*old['fields'], scale]}
+
+        registry = MockSchemaRegistry()
+        registry.fetch_schema_by_id = Mock(return_value=json.dumps(old))
+
+        class Interface(AvroInterfaceBase):
+            SCHEMA_NAME = 'sample'
+            schema = new
+
+            def serialize(self, obj):
+                return obj
+
+            def deserialize(self, data):
+                return data
+
+        body = io.BytesIO()
+        avro.io.DatumWriter(avro.schema.parse(json.dumps(old))).write(
+            {'value': 42}, avro.io.BinaryEncoder(body)
+        )
+
+        decoded = Interface(registry).from_avro_bytes(b'\x00\x00\x00\x00\x07' + body.getvalue())
+
+        self.assertEqual(decoded, {'value': 42, 'geometry_scale': 1.0})
+        registry.fetch_schema_by_id.assert_called_once_with(7)
 
 
 class TestSchemaRegistrationGuard(unittest.TestCase):
@@ -867,10 +902,11 @@ class TestVQEDecoratedResultInterface(unittest.TestCase):
         self.assertIsInstance(schema, dict)
         self.assertEqual(schema['name'], 'VQEDecoratedResult')
         self.assertEqual(
-            len(schema['fields']), 10
-        )  # 8 core fields + performance_start/performance_end
+            len(schema['fields']), 11
+        )  # 9 core fields + performance_start/performance_end
 
     def test_serialize(self):
+        self.vqe_decorated_result.geometry_scale = 1.25
         serialized = self.interface.serialize(self.vqe_decorated_result)
 
         self.assertEqual(serialized['vqe_result'], {'mock': 'vqe_result'})
@@ -881,6 +917,7 @@ class TestVQEDecoratedResultInterface(unittest.TestCase):
         self.assertEqual(serialized['vqe_time'], 10.5)
         self.assertEqual(serialized['total_time'], 12.5)
         self.assertEqual(serialized['molecule_id'], 1)
+        self.assertEqual(serialized['geometry_scale'], 1.25)
 
         self.mock_result.assert_called_once_with(self.vqe_decorated_result.vqe_result)
         self.mock_molecule.assert_called_once_with(self.vqe_decorated_result.molecule)
@@ -1006,6 +1043,8 @@ class TestVQEDecoratedResultInterface(unittest.TestCase):
             self.assertEqual(deserialized.performance_start['system']['cpu']['percent'], 25.5)
             self.assertEqual(deserialized.performance_end['system']['cpu']['percent'], 35.2)
             self.assertEqual(deserialized.performance_start['gpu'][0]['utilization_gpu'], 80.0)
+            # a record from before 3.2.0
+            self.assertEqual(deserialized.geometry_scale, 1.0)
 
     def test_deserialize_with_none_performance_data(self):
         with (
@@ -1086,6 +1125,7 @@ class TestVQEDecoratedResultInterface(unittest.TestCase):
             'vqe_time': 10.5,
             'total_time': 12.5,
             'molecule_id': 1,
+            'geometry_scale': 1.0,
         }
 
         with patch.object(self.interface, 'serialize') as mock_serialize:
