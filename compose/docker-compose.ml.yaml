@@ -181,7 +181,7 @@ services:
       - quantum-net
 
   schema-registry:
-    image: confluentinc/cp-schema-registry:8.2.5@sha256:715c18240422d3c43c17b983ae9e9a0f755546d4a780b948e8782c45a1b10750
+    image: confluentinc/cp-schema-registry:8.4.1@sha256:fbc6b579ae0df2a978871653f868f6a6c398ebb305e53745a7b36dd13b8adc87
     container_name: ml-schema-registry
     restart: unless-stopped
     depends_on:
@@ -241,7 +241,7 @@ services:
   # --- garage (s3-compatible storage) ---
 
   garage:
-    image: dxflrs/garage:v2.2.0@sha256:45a61ce3f7c9c24fc23d9ed2b09b27ed560ab87b34605d175d5c588f539c24e4
+    image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
     container_name: ml-garage
     restart: unless-stopped
     ports:
@@ -338,7 +338,7 @@ services:
     restart: on-failure
 
   redis:
-    image: redis:7.2.17-bookworm@sha256:6a8e28edea75d4d5e9c98447447cc6c69f5ddb451f79177b10d76e877a6bdee5
+    image: redis:7.4.11-bookworm@sha256:44960b3100c48159a66d28c18b0588c193492e25f7551d60e51dd464fc3eca5b
     container_name: ml-redis
     expose:
       - 6379
