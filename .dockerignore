@@ -7,4 +7,5 @@
 !README.md
 !LICENSE
 !docker/requirements.txt
+!docker/build-requirements.txt
 !docker/aer-build-requirements.txt

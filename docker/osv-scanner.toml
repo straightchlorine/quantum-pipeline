@@ -1,0 +1,5 @@
+# Applies to docker/requirements.txt; same entry as osv-scanner.toml in the root, for pdm.lock.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-03-31
+reason = "Pillow ImageMath, no fixed version yet. Pillow comes in through matplotlib; nothing here calls ImageMath."

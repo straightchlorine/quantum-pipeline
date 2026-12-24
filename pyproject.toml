@@ -12,7 +12,7 @@ maintainers = [
     {name = 'Piotr Krzysztof', email = 'piotr@codextechnologies.org'}
 ]
 
-version = "3.0.0"
+version = "3.1.0"
 requires-python = ">=3.10"
 license = {text = "MIT"}
 readme = "README.md"
@@ -112,6 +112,10 @@ Source = "https://github.com/straightchlorine/quantum-pipeline"
 Issues = "https://github.com/straightchlorine/quantum-pipeline/issues"
 Changelog = "https://docs.qp.piotrkrzysztof.dev/changelog/"
 Author = "https://piotrkrzysztof.dev"
+
+[dependency-groups]
+# Builds the wheel in the Docker images; exported with hashes to docker/build-requirements.txt
+build = ["pdm-backend"]
 
 [tool.pdm.resolution.overrides]
 # this version needs to be kept equal to AER_VERSION in Dockerfile.gpu

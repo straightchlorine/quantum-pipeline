@@ -249,7 +249,8 @@ exports DEST="docker":
     set -euo pipefail
     export PDM_USE_VENV=false
     dest=$(realpath -m "{{DEST}}")
-    pdm export -G default -f requirements -o "$dest/requirements.txt"
+    pdm export --prod -G default -f requirements -o "$dest/requirements.txt"
+    pdm export --no-default -G build -f requirements -o "$dest/build-requirements.txt"
     cd docker/aer
     trap 'rm -f .pdm-python' EXIT
     pdm export -f requirements -o "$dest/aer-build-requirements.txt"
@@ -261,6 +262,7 @@ relock:
     set -euo pipefail
     export PDM_USE_VENV=false
     pdm update -G :all --update-all --no-sync
+    pdm update -L pdm.py310.lock -G dev --update-all --no-sync
     (cd docker/aer && trap 'rm -f .pdm-python' EXIT && pdm update --update-all --no-sync)
     just exports
     just check-locks
@@ -275,9 +277,11 @@ check-locks:
     bad=0
     fail() { echo "[ FAIL ] $1 is out of sync, fix with: $2"; bad=1; }
     pdm lock --check >/dev/null || fail pdm.lock "pdm lock && just exports"
+    pdm lock --check -L pdm.py310.lock >/dev/null || fail pdm.py310.lock "pdm lock -L pdm.py310.lock --python '>=3.10,<3.12' -G dev"
     (cd docker/aer && pdm lock --check >/dev/null) || fail docker/aer/pdm.lock "pdm lock -p docker/aer && just exports"
     just exports "$tmp" >/dev/null || { echo "[ FAIL ] export failed, see the pdm error above"; exit 1; }
     diff -q "$tmp/requirements.txt" docker/requirements.txt >/dev/null || fail docker/requirements.txt "just exports"
+    diff -q "$tmp/build-requirements.txt" docker/build-requirements.txt >/dev/null || fail docker/build-requirements.txt "just exports"
     diff -q "$tmp/aer-build-requirements.txt" docker/aer-build-requirements.txt >/dev/null || fail docker/aer-build-requirements.txt "just exports"
     arg=$(sed -n 's/^ARG AER_VERSION="\(.*\)"$/\1/p' docker/Dockerfile.gpu)
     pin=$(sed -n 's/^qiskit-aer==\([^; ]*\)[; ].*/\1/p' docker/requirements.txt)

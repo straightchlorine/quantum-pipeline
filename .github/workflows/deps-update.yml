@@ -78,7 +78,9 @@ jobs:
           labels: dependencies
           add-paths: |
             pdm.lock
+            pdm.py310.lock
             docker/requirements.txt
+            docker/build-requirements.txt
             docker/aer/pdm.lock
             docker/aer-build-requirements.txt
           body-path: ${{ runner.temp }}/pins-diff.md

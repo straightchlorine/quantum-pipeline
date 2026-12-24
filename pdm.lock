@@ -2,10 +2,10 @@
 # It is not intended for manual editing.
 
 [metadata]
-groups = ["default", "dev", "docs", "ml"]
+groups = ["default", "build", "dev", "docs", "ml"]
 strategy = ["inherit_metadata"]
 lock_version = "4.6.0"
-content_hash = "sha256:aa406d89304599fcf218d128aa673929c8e2f426e274bfd86aaffdef6adf478f"
+content_hash = "sha256:e77e84f186ec572151515297ad3bfe631a07cada3264a474d462deaaad1b257f"
 
 [[metadata.targets]]
 requires_python = ">=3.12"
@@ -3792,6 +3792,21 @@ files = [
     {file = "pauli_prop-0.2.1-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:807b3a8bc788bf68150bf8c22a99e21eae001d36029c653a9f126f647a02a8c5"},
     {file = "pauli_prop-0.2.1-cp310-abi3-win_amd64.whl", hash = "sha256:ce5942ba9bd9e31c8c4a90849a873ca2ba0565f741f811e2ee8da2c3776588c7"},
     {file = "pauli_prop-0.2.1.tar.gz", hash = "sha256:61a9821de24c0e0f3223d92f1c2e0fc30fa4f4bbf372c1805c8087295c991e1d"},
+]
+
+[[package]]
+name = "pdm-backend"
+version = "2.5.0"
+requires_python = ">=3.9"
+summary = "The build backend used by PDM that supports latest packaging standards"
+groups = ["build"]
+marker = "python_version >= \"3.12\""
+dependencies = [
+    "importlib-metadata>=3.6; python_version < \"3.10\"",
+]
+files = [
+    {file = "pdm_backend-2.5.0-py3-none-any.whl", hash = "sha256:5b8746b567a16a1fd506ce66ee28e89d46374526f52238aa1b96cc2c08245c63"},
+    {file = "pdm_backend-2.5.0.tar.gz", hash = "sha256:7953b994563d3151755e3364b9d0cfe817ed0eaecdf27c8f777f412d26bcd98a"},
 ]
 
 [[package]]

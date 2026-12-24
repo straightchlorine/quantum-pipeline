@@ -67,46 +67,31 @@ jobs:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
         # pdm.lock targets Python >=3.12 only:
-        # 3.10 and 3.11 resolve older deps, so those install from the pyproject.
+        # 3.10 and 3.11 resolve older deps, so those have a lock of their own.
         include:
           - python-version: "3.10"
-            pip: true
+            lock: pdm.py310.lock
           - python-version: "3.11"
-            pip: true
+            lock: pdm.py310.lock
     env:
-      PY: ${{ matrix.pip && 'python -m' || 'pdm run' }}
+      PDM_LOCKFILE: ${{ matrix.lock || 'pdm.lock' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Python ${{ matrix.python-version }} and PDM
-        if: ${{ !matrix.pip }}
         uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37 # v4.6
         with:
           python-version: "${{ matrix.python-version }}"
 
-      - name: Set up Python ${{ matrix.python-version }}
-        if: ${{ matrix.pip }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
-
-      - name: Install project from the pyproject ranges
-        if: ${{ matrix.pip }}
-        run: python -m pip install ".[dev]"
-
       - name: Cache PDM packages
-        if: ${{ !matrix.pip }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pdm
-          key: ${{ runner.os }}-pdm-${{ matrix.python-version }}-${{ hashFiles('pdm.lock') }}
+          key: ${{ runner.os }}-pdm-${{ matrix.python-version }}-${{ hashFiles('pdm.lock', 'pdm.py310.lock') }}
 
       - name: Install project from the lock
-        if: ${{ !matrix.pip }}
         # --frozen-lockfile stops the lockfile being rewritten against pyproject
         # --check fails if the lockfile is stale
         run: pdm install --check --frozen-lockfile -G dev
@@ -114,10 +99,10 @@ jobs:
       - name: Run tests
         id: tests
         run: >
-          $PY pytest tests/ -n auto -m "not integration and not slow" --timeout=120 --cov=quantum_pipeline --cov-report=term-missing -v
+          pdm run pytest tests/ -n auto -m "not integration and not slow" --timeout=120 --cov=quantum_pipeline --cov-report=term-missing -v
       - name: Coverage check
         # skip when an earlier step failed and the tests never ran
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         run: |
-          $PY coverage combine 2>/dev/null || true
-          $PY coverage report --fail-under=50
+          pdm run coverage combine 2>/dev/null || true
+          pdm run coverage report --fail-under=50

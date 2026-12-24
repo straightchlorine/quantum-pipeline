@@ -67,7 +67,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 WORKDIR /tmp/build
 
 # exported from pdm.lock: just exports
-COPY docker/requirements.txt ./
+COPY docker/requirements.txt docker/build-requirements.txt ./
 RUN grep -q "^qiskit-aer==${AER_VERSION}[; ]" requirements.txt || { echo "AER_VERSION=${AER_VERSION} does not match qiskit-aer in docker/requirements.txt (pdm.lock); change both" >&2; exit 1; } && \
     pip install --no-cache-dir --require-hashes -r requirements.txt && \
     pip install --no-cache-dir --force-reinstall --no-deps /tmp/qiskit-aer/dist/*.whl
@@ -75,8 +75,12 @@ RUN grep -q "^qiskit-aer==${AER_VERSION}[; ]" requirements.txt || { echo "AER_VE
 COPY pyproject.toml README.md LICENSE ./
 COPY quantum_pipeline ./quantum_pipeline
 
+# no build isolation: pip would fetch the build backend without a hash;
 # nothing installed at runtime
-RUN pip install --no-cache-dir --no-deps . && pip uninstall -y pip
+RUN pip install --no-cache-dir --require-hashes -r build-requirements.txt && \
+    pip wheel --no-cache-dir --no-build-isolation --no-deps -w dist . && \
+    pip install --no-cache-dir --no-deps dist/*.whl && \
+    pip uninstall -y pdm-backend pip
 
 # =============================================================================
 # Ubuntu at runtime.

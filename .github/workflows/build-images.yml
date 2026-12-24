@@ -12,6 +12,7 @@ on:
       - "docker/Dockerfile.cpu"
       - "docker/Dockerfile.gpu"
       - "docker/requirements.txt"
+      - "docker/build-requirements.txt"
       - "docker/aer-build-requirements.txt"
       - "pyproject.toml"
 
