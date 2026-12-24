@@ -4,11 +4,12 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 import numpy as np
 from pyscf import lib as pyscf_lib
 from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
+from qiskit_nature.second_q.transformers import FreezeCoreTransformer
 
 from quantum_pipeline.circuits import HFData
 from quantum_pipeline.configs.defaults import DEFAULTS
@@ -32,6 +33,7 @@ from quantum_pipeline.visual.ansatz import AnsatzViewer
 if TYPE_CHECKING:
     from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
     from qiskit_nature.second_q.operators import FermionicOp
+    from qiskit_nature.second_q.problems import ElectronicStructureProblem
 
     from quantum_pipeline.structures.vqe_observation import VQEResult
 
@@ -76,6 +78,7 @@ class VQERunner(Runner):
         no_analytic: bool = False,
         seed: int | None = None,
         init_strategy: str = 'random',
+        freeze_core: bool = False,
         report: bool = False,
         kafka: bool = False,
         kafka_config: ProducerConfig | None = None,
@@ -128,6 +131,7 @@ class VQERunner(Runner):
         self.max_evaluations = max_evaluations
         self.seed = seed
         self.init_strategy = init_strategy
+        self.freeze_core = freeze_core
 
         # A bad optimiser name or budget fails here, not once per molecule inside the loop.
         # Only config errors are converted: InvalidSolverConfigError is re-raised by run().
@@ -202,14 +206,30 @@ class VQERunner(Runner):
         return molecules
 
     def provide_hamiltonian(self, molecule: MoleculeInfo) -> tuple[FermionicOp, HFData]:
-        """Generate the second quantized operator and extract HF data."""
+        """Return the operator to solve and the Hartree-Fock data that belongs to it.
+
+        With freeze_core both describe the orbitals left after freezing the core.
+        """
         driver = PySCFDriver.from_molecule(molecule, basis=self.basis_set)
-        # Threaded SCF and integral transforms sum in a timing-dependent order, so two builds of
-        # one molecule differ in the last bits. One OpenMP thread, for this call only, fixes it.
+        # SCF and integral transforms sum (threaded) in a timing-dependent order, so two builds of
+        # one molecule differ in the last bits.
+        # One OpenMP thread, for this call only, fixes this.
         with pyscf_lib.with_omp_threads(1):
             problem = driver.run()
+
+        core_energy: float | None = None
+        if self.freeze_core:
+            problem = cast(
+                'ElectronicStructureProblem', FreezeCoreTransformer().transform(problem)
+            )
+            # in Qiskit Nature the energy of the frozen core is under the transformer's name,
+            # next to the nuclear repulsion. It is 0.0 for H2, which has no core orbital.
+            core_energy = float(problem.hamiltonian.constants[FreezeCoreTransformer.__name__])
+
         second_q_op = problem.second_q_ops()[0]
 
+        # reading after freezing:
+        # the start state and ExcitationPreserving need the electrons and orbitals that are left
         num_particles = problem.num_particles
         num_spatial_orbitals = problem.num_spatial_orbitals
         if num_particles is None or num_spatial_orbitals is None:
@@ -218,19 +238,33 @@ class VQERunner(Runner):
                 f'num_particles={num_particles}, num_spatial_orbitals={num_spatial_orbitals}'
             )
 
+        # nothing left to solve the run would return 0.0 Ha as if it were a result.
+        if num_spatial_orbitals < 1 or sum(num_particles) < 1:
+            raise ValueError(
+                f'Active space for {molecule.symbols} is empty with freeze_core='
+                f'{self.freeze_core}: num_particles={num_particles}, '
+                f'num_spatial_orbitals={num_spatial_orbitals}'
+            )
+
         hf_data = HFData(
             num_particles=num_particles,
             num_spatial_orbitals=num_spatial_orbitals,
             reference_energy=problem.reference_energy,
             nuclear_repulsion_energy=problem.nuclear_repulsion_energy,
+            core_energy=core_energy,
         )
+        if self.freeze_core:
+            self.logger.info(
+                f'Frozen core: {2 * num_spatial_orbitals} qubits and {sum(num_particles)} '
+                'electrons left to solve.'
+            )
 
-        # Log nuclear repulsion (stored in hamiltonian.constants, NOT in the FermionicOp)
+        # both constants in hamiltonian.constants, not in the FermionicOp.
         try:
             self.logger.debug(
                 f'Nuclear repulsion energy: {problem.nuclear_repulsion_energy:.8f} Ha'
             )
-            self.logger.debug(f'ElectronicEnergy constants: {problem.hamiltonian.constants}')
+            self.logger.debug(f'ElectronicEnergy constants: {dict(problem.hamiltonian.constants)}')
         except Exception as e:
             self.logger.debug(f'Could not log hamiltonian details: {e}')
 
@@ -302,7 +336,8 @@ class VQERunner(Runner):
         exact ground state. It is a convergence/sanity indicator, NOT accuracy
         against the true ground-state energy. `hf_deviation_score` is a bounded
         [0, 100] heuristic: 100 at the HF energy, decaying with the log of the
-        millihartree deviation.
+        millihartree deviation. Both sides are total energies; freezing the core does not
+        change the reference.
         """
         if hf_energy is None:
             return {
@@ -361,7 +396,18 @@ class VQERunner(Runner):
             'hamiltonian_time': float(run.hamiltonian_time),
             'mapping_time': float(run.mapping_time),
             'vqe_time': float(run.vqe_time),
+            # minimum_energy is the total; next to it go the electronic energy and the two
+            # constants it is made of.
             'minimum_energy': float(result.total_energy),
+            'electronic_minimum_energy': float(result.minimum),
+            'nuclear_repulsion_energy': (
+                None
+                if result.nuclear_repulsion_energy is None
+                else float(result.nuclear_repulsion_energy)
+            ),
+            # 0.0 without a frozen core, not left out: the Pushgateway keeps the last value of a
+            # metric that a later push leaves out.
+            'core_energy': 0.0 if result.core_energy is None else float(result.core_energy),
             'iterations_count': len(result.iteration_list),
             'steps_count': _steps_count(result),
             'nfev': result.nfev,
@@ -598,7 +644,11 @@ class VQERunner(Runner):
             self.report_gen.add_insight('Energy analysis', 'Results of VQE algorithm:')
             self.report_gen.add_metrics(
                 {
-                    'Minimum Energy': str(round(result.vqe_result.minimum, 4)) + ' Hartree',
+                    'Minimum Energy (total)': f'{float(result.vqe_result.total_energy):.6f} Ha',
+                    'Minimum Energy (electronic)': (f'{float(result.vqe_result.minimum):.6f} Ha'),
+                    'Energy offset (nuclear repulsion + frozen core)': (
+                        f'{float(result.vqe_result.energy_offset):.6f} Ha'
+                    ),
                     'Optimizer': result.vqe_result.initial_data.optimizer,
                     'Evaluations': len(result.vqe_result.iteration_list),
                     'Steps': _steps_count(result.vqe_result),

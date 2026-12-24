@@ -224,6 +224,56 @@ class TestVQEResult:
         assert result.maxcv == np.float64(0.001)
 
 
+def _result(initial_data, minimum, nuclear=None, core=None):
+    return VQEResult(
+        initial_data=initial_data,
+        iteration_list=[],
+        minimum=np.float64(minimum),
+        optimal_parameters=np.array([0.0]),
+        maxcv=None,
+        minimization_time=np.float64(1.0),
+        nuclear_repulsion_energy=None if nuclear is None else np.float64(nuclear),
+        core_energy=None if core is None else np.float64(core),
+    )
+
+
+class TestTotalEnergy:
+    @pytest.mark.parametrize(
+        'electronic, expected_total',
+        [
+            # LiH/sto-3g frozen core at 1.5949 A: HF and exact, both electronic.
+            (-1.0590742496, -7.8620269594),
+            (-1.0792232810, -7.8821759908),
+        ],
+    )
+    def test_total_energy_adds_both_constants(
+        self, sample_initial_data, electronic, expected_total
+    ):
+        result = _result(sample_initial_data, electronic, 0.995380044366418, -7.798332754205486)
+
+        assert float(result.total_energy) == pytest.approx(expected_total, abs=1e-9)
+
+    def test_total_energy_without_a_frozen_core(self, sample_initial_data):
+        result = _result(sample_initial_data, -1.85, 0.715)
+
+        assert float(result.total_energy) == pytest.approx(-1.135, abs=1e-12)
+
+    def test_energy_offset_is_zero_without_either_constant(self, sample_initial_data):
+        result = _result(sample_initial_data, -1.85)
+
+        assert result.energy_offset == 0.0
+        assert result.total_energy == result.minimum
+
+    def test_zero_core_energy_is_not_treated_as_absent(self, sample_initial_data):
+        result = _result(sample_initial_data, -1.85, 0.715, 0.0)
+
+        assert result.energy_offset == np.float64(0.715)
+        assert result.core_energy is not None
+
+    def test_core_energy_defaults_to_none(self, sample_vqe_result):
+        assert sample_vqe_result.core_energy is None
+
+
 # ---------------------------------------------------------------------------
 # VQEDecoratedResult
 # ---------------------------------------------------------------------------

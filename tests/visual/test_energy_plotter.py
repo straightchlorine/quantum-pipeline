@@ -1,5 +1,7 @@
 """Tests for energy visualization plotter."""
 
+import matplotlib
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
@@ -359,3 +361,18 @@ class TestEdgeCases:
         unicode_symbols = ['α', 'β', 'γ', 'δ']  # noqa: RUF001
         plotter = EnergyPlotter(sample_vqe_processes, unicode_symbols)
         assert plotter.symbols == unicode_symbols
+
+
+class TestAxisLabels:
+    def test_labels_say_electronic(self, sample_vqe_processes, sample_symbols, monkeypatch):
+        """The plotted series is iteration.result, an active-space electronic energy."""
+        matplotlib.use('Agg')
+        # plot_convergence ends in save_plot, which would write into gen/.
+        monkeypatch.setattr('quantum_pipeline.visual.energy.save_plot', lambda *a, **k: None)
+
+        EnergyPlotter(sample_vqe_processes, sample_symbols).plot_convergence()
+
+        ax = plt.gca()
+        assert ax.get_ylabel() == 'Electronic energy (Ha)'
+        assert ax.get_legend_handles_labels()[1] == ['Electronic energy']
+        plt.close('all')

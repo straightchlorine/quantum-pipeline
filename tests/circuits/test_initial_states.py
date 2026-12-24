@@ -25,6 +25,15 @@ class TestHFData:
         hf = HFData(num_particles=(2, 2), num_spatial_orbitals=6, reference_energy=-7.8633)
         assert hf.reference_energy == -7.8633
 
+    def test_core_energy_defaults_to_none(self):
+        assert HFData(num_particles=(1, 1), num_spatial_orbitals=2).core_energy is None
+
+    def test_core_energy_zero_is_distinct_from_none(self):
+        hf = HFData(num_particles=(1, 1), num_spatial_orbitals=2, core_energy=0.0)
+
+        assert hf.core_energy is not None
+        assert hf.core_energy == 0.0
+
 
 class TestBuildHFInitialState:
     """Tests for build_hf_initial_state using qiskit-nature HartreeFock circuit."""

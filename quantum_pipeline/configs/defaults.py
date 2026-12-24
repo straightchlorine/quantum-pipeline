@@ -32,6 +32,10 @@ DEFAULTS: dict[str, Any] = {
     'ansatz_type': 'EfficientSU2',
     'seed': None,
     'init_strategy': 'random',
+    # Off by default:
+    # a frozen core changes the qubit count and the electronic energy (LiH by 7.80 Ha), **doesn't**
+    # compare with measurements when it's on.
+    'freeze_core': False,
     # None means exact expectation values (analytic gradients for gradient optimizers).
     # --shots N switches to sampling.
     'shots': None,

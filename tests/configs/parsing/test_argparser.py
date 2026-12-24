@@ -943,6 +943,25 @@ class TestNoAnalyticArgument:
         assert args.no_analytic is True
 
 
+class TestFreezeCoreArgument:
+    def test_freeze_core_defaults_to_false(self, argparser):
+        args = argparser.parser.parse_args(['--file', 'm.json'])
+
+        assert args.freeze_core is False
+
+    def test_freeze_core_flag_enables_it(self, argparser):
+        args = argparser.parser.parse_args(['--file', 'm.json', '--freeze-core'])
+
+        assert args.freeze_core is True
+
+    def test_no_freeze_core_disables_it(self, argparser):
+        args = argparser.parser.parse_args(
+            ['--file', 'm.json', '--freeze-core', '--no-freeze-core']
+        )
+
+        assert args.freeze_core is False
+
+
 def _validated(argparser, monkeypatch, *flags):
     """parse_args() the way the CLI does: argv, then the cross-flag checks."""
     monkeypatch.setattr('sys.argv', ['quantum-pipeline', '--file', 'molecule.json', *flags])

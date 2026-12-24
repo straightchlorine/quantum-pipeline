@@ -263,6 +263,23 @@ class TestPrometheusExport:
         prometheus_output = build_vqe_exposition(vqe_data, monitor.container_type)
         assert isinstance(prometheus_output, str)
 
+    def test_electronic_and_core_energies_exported(self):
+        vqe_data = {
+            'minimum_energy': -9.65,
+            'electronic_minimum_energy': -1.85,
+            'core_energy': -7.8,
+        }
+
+        output = build_vqe_exposition(vqe_data, 'CPU')
+
+        assert 'qp_vqe_electronic_minimum_energy' in output
+        assert 'qp_vqe_core_energy' in output
+
+    def test_none_core_energy_emits_no_sample(self):
+        output = build_vqe_exposition({'minimum_energy': -1.135, 'core_energy': None}, 'CPU')
+
+        assert 'qp_vqe_core_energy' not in output
+
     @patch('requests.post')
     def test_export_vqe_metrics_to_pushgateway(self, mock_post, temp_metrics_dir):
         """Test exporting VQE metrics to Prometheus PushGateway."""

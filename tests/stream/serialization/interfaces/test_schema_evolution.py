@@ -215,7 +215,7 @@ class TestVQEInitialDataSchemaEvolution(unittest.TestCase):
 
 
 class TestVQEResultSchemaEvolution(unittest.TestCase):
-    """Schema evolution for VQEResult — new fields: nuclear_repulsion_energy, success, nfev, nit."""
+    """Schema evolution for VQEResult — new fields: nuclear_repulsion_energy, success, nfev, nit, core_energy."""
 
     def setUp(self):
         self.registry = MockSchemaRegistry()

@@ -384,6 +384,12 @@ class VQESolver(Solver):
             return np.float64(self.hf_data.nuclear_repulsion_energy)
         return None
 
+    @property
+    def _core_energy(self) -> np.float64 | None:
+        if self.hf_data is not None and self.hf_data.core_energy is not None:
+            return np.float64(self.hf_data.core_energy)
+        return None
+
     def _log_outcome(self, result: VQEResult) -> None:
         """Log the energies indented under the headline, and why the run stopped at DEBUG.
 
@@ -395,10 +401,16 @@ class VQESolver(Solver):
             f'  Best energy: {best_energy:.8f} Ha (evaluation {result.minimum_evaluation})'
         )
 
-        if self._nuclear_repulsion is not None:
-            total = best_energy + self._nuclear_repulsion
-            self.logger.info(f'  Total energy (electronic + nuclear repulsion): {total:.8f} Ha')
-            self.logger.info(f'  Nuclear repulsion: {self._nuclear_repulsion:.8f} Ha')
+        if result.nuclear_repulsion_energy is not None:
+            core = '' if result.core_energy is None else ' + frozen core'
+            self.logger.info(
+                f'  Total energy (electronic + nuclear repulsion{core}): '
+                f'{result.total_energy:.8f} Ha'
+            )
+            self.logger.info(f'  Nuclear repulsion: {result.nuclear_repulsion_energy:.8f} Ha')
+
+        if result.core_energy is not None:
+            self.logger.info(f'  Frozen core: {result.core_energy:.8f} Ha')
 
         self.logger.debug(f'  Stop reason: {result.stop_reason}')
         if result.optimizer_message is not None:
@@ -475,6 +487,7 @@ class VQESolver(Solver):
             maxcv=getattr(res, 'maxcv', None),
             minimization_time=np.float64(elapsed),
             nuclear_repulsion_energy=self._nuclear_repulsion,
+            core_energy=self._core_energy,
             success=success,
             nfev=self.current_evaluation - 1,
             nit=self.current_step,
