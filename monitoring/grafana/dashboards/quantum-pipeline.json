@@ -1560,7 +1560,7 @@
       ],
       "title": "Ground State Energy",
       "type": "timeseries",
-      "description": "VQE-computed ground state energy (electronic + nuclear repulsion). Should be at or below the HF reference for a well-converged run."
+      "description": "VQE-computed total ground state energy (electronic + nuclear repulsion + frozen core). Should be at or below the HF reference for a well-converged run."
     },
     {
       "datasource": {
