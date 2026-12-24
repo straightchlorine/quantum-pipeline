@@ -27,7 +27,9 @@ from typing import NamedTuple
 sys.path.insert(0, '/opt/airflow/dags')
 
 from common.pipeline_config import CATALOG_FQN, S3_BUCKET_URL
+from common.raw_schema import RAW_SCHEMA, avro_reader_schema
 from common.spark_factory import create_spark_session
+from pyspark.errors import AnalysisException
 from pyspark.sql import Window
 from pyspark.sql.functions import (
     array_join,
@@ -44,7 +46,6 @@ from pyspark.sql.functions import (
     size,
     transform,
 )
-from pyspark.sql.types import ArrayType
 
 logger = logging.getLogger(__name__)
 
@@ -126,23 +127,28 @@ def read_experiments_by_topic(spark, bucket_path, topic_name, num_partitions=Non
     """
     topic_dir = f'{bucket_path}{topic_name}'
 
+    avro = (
+        spark.read.format('avro')
+        # recursiveFileLookup covers the flat and the time-partitioned layout;
+        # needed because S3A does not reliably support ** recursive globs
+        .option('recursiveFileLookup', 'true')
+        .option('pathGlobFilter', '*.avro')
+    )
+
     # assume avro, fallback to json
     try:
-        df = (
-            spark.read.format('avro')
-            # recursiveFileLookup covers the flat and the time-partitioned layout;
-            # needed because S3A does not reliably support ** recursive globs
-            .option('recursiveFileLookup', 'true')
-            .option('pathGlobFilter', '*.avro')
-            .load(topic_dir)
-        )
+        avro.load(topic_dir)
     except Exception:
-        # TODO: JSON infers bigint where Avro has int, the same column differs per source
         df = (
-            spark.read.option('recursiveFileLookup', 'true')
+            spark.read.schema(RAW_SCHEMA)
+            # a broken file or a field of another type stops the job; the default stores nulls
+            .option('mode', 'FAILFAST')
+            .option('recursiveFileLookup', 'true')
             .option('pathGlobFilter', '*.json')
             .json(topic_dir)
         )
+    else:
+        df = avro.option('avroSchema', avro_reader_schema()).load(topic_dir)
 
     if num_partitions:
         df = df.repartition(num_partitions)
@@ -171,18 +177,7 @@ def _as_text(column, spark_type):
     return coalesce(typed.cast('string'), lit(''))
 
 
-def _array_or_null(dataframe, path, element_type):
-    """Return `path` cast to `array<element_type>`, or NULL if the column is not an array.
-
-    JSON schema inference types a column that is NULL in every record as string,
-    and a string cannot be cast to an array. Such a column can only hold NULLs.
-    """
-    if isinstance(dataframe.select(path).schema[0].dataType, ArrayType):
-        return col(path).cast(f'array<{element_type}>')
-    return lit(None).cast(f'array<{element_type}>')
-
-
-def _experiment_identity(dataframe):
+def _experiment_identity():
     """Build the `experiment_id` column: sha256 over an ordered field list.
 
     Hash is built from:
@@ -195,9 +190,6 @@ def _experiment_identity(dataframe):
       ansatz_name, exact_estimator
     - `performance_start`, the only run-specific field the record has (a JSON
       snapshot with a timestamp, set only when performance monitoring was on)
-
-    Args:
-        dataframe: Raw experiment DataFrame; only its schema is inspected.
 
     Returns:
         Column: 64-char hex sha256 digest.
@@ -224,9 +216,7 @@ def _experiment_identity(dataframe):
         _as_text(molecule['multiplicity'], 'bigint'),
         _as_text(molecule['charge'], 'bigint'),
         _as_text(molecule['units'], 'string'),
-        _as_text(
-            _array_or_null(dataframe, 'molecule.molecule_data.masses', 'double'), 'array<double>'
-        ),
+        _as_text(molecule['masses'], 'array<double>'),
         _as_text(col('basis_set'), 'string'),
         _as_text(initial['backend'], 'string'),
         _as_text(initial['num_qubits'], 'bigint'),
@@ -283,7 +273,7 @@ def add_metadata_columns(dataframe, processing_name):
     )
 
     df = (
-        dataframe.withColumn('experiment_id', _experiment_identity(dataframe))
+        dataframe.withColumn('experiment_id', _experiment_identity())
         .withColumn('processing_timestamp', lit(batch.timestamp))
         .withColumn('processing_date', lit(batch.date))
         .withColumn('processing_batch_id', lit(batch.batch_id))
@@ -335,6 +325,45 @@ def _tag_latest_snapshot(spark, table_name, version_tag):
     ALTER TABLE {CATALOG_FQN}.{table_name}
     CREATE TAG {version_tag} AS OF VERSION {snapshot_id}
     """)
+
+
+def _match_table_types(new_rows, table):
+    """Cast the columns of `new_rows` to the types `table` already has, if no value changes.
+
+    Tables from before 3.1.0 can have wrong types, because Spark guessed them from the first runs:
+    string for a field that was empty, bigint for one that held only whole numbers. Iceberg refuses
+    to change them.
+
+    Raises:
+        ValueError: If a value does not fit the type of its column.
+    """
+    table_types = dict(table.dtypes)
+    differ = {
+        name: table_types[name]
+        for name, kind in new_rows.dtypes
+        if table_types.get(name, kind) != kind
+    }
+    if not differ:
+        return new_rows
+
+    kinds = dict(new_rows.dtypes)
+    unchanged = [
+        col(name).try_cast(kind).try_cast(kinds[name]).eqNullSafe(col(name))
+        for name, kind in differ.items()
+    ]
+    try:
+        fits = new_rows.filter(~reduce(and_, unchanged)).isEmpty()
+    except AnalysisException:  # no cast between the two types at all
+        fits = False
+
+    if not fits:
+        raise ValueError(
+            f'New rows do not fit the column types of the table ({differ}). The table was created '
+            'before 3.1.0 with types guessed from its first runs. Drop the Iceberg tables and run '
+            'the DAG again; see "Rebuild the Iceberg Tables" in the troubleshooting docs.'
+        )
+
+    return new_rows.withColumns({name: col(name).try_cast(kind) for name, kind in differ.items()})
 
 
 def process_incremental_data(
@@ -402,6 +431,8 @@ def process_incremental_data(
         logger.info('No new records found for table %s', table_name)
         return None, 0
 
+    truly_new_data = _match_table_types(truly_new_data, spark.table(f'{CATALOG_FQN}.{table_name}'))
+
     # mergeSchema - column that is new in the frame is added to the table
     # (old rows get null)
     # check-ordering - as versions change this script may contain columns in
@@ -446,6 +477,7 @@ def transform_quantum_data(df):
         col('vqe_result.maxcv').alias('maxcv'),
         col('vqe_result.minimization_time').alias('minimization_time'),
         col('vqe_result.nuclear_repulsion_energy').alias('nuclear_repulsion_energy'),
+        col('vqe_result.core_energy').alias('core_energy'),
         col('vqe_result.success').alias('success'),
         col('vqe_result.nfev').alias('nfev'),
         col('vqe_result.nit').alias('nit'),
@@ -558,8 +590,16 @@ def transform_quantum_data(df):
         coalesce(col('initial_data.init_strategy'), lit('random')).alias('init_strategy'),
         col('initial_data.seed').alias('seed'),
         col('minimum_energy'),
+        # minimum_energy is electronic here, but the Prometheus metric of that name is the total.
+        # total_energy is null for the rows written before 3.1.0.
+        (
+            col('minimum_energy')
+            + coalesce(col('nuclear_repulsion_energy'), lit(0.0))
+            + coalesce(col('core_energy'), lit(0.0))
+        ).alias('total_energy'),
         col('maxcv'),
         col('nuclear_repulsion_energy'),
+        col('core_energy'),
         col('success'),
         col('nfev'),
         col('nit'),

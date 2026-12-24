@@ -33,8 +33,9 @@ it. Where another page owns the detail, the answer links to it.
     counts at `sto3g`: H\(_2\) 4, HeH\(^+\) 4, LiH 12, BeH\(_2\) 14,
     H\(_2\)O 14, NH\(_3\) 16, CO\(_2\) 30 and N\(_2\) 20. The counts for the
     other basis sets are in
-    [Basis Sets](../scientific/basis-sets.md#qubits-per-molecule-and-basis-set);
-    the pipeline applies no active-space or frozen-core reduction.
+    [Basis Sets](../scientific/basis-sets.md#qubits-per-molecule-and-basis-set).
+    [`--freeze-core`](../usage/configuration.md#-freeze-core) lowers them for
+    molecules with core electrons.
 
 ??? question "Can Quantum Pipeline connect to real quantum hardware?"
     Yes, through the `--ibm` flag, which selects an IBM Quantum backend with
@@ -150,9 +151,9 @@ it. Where another page owns the detail, the answer links to it.
 
 ??? question "How do I interpret the simulation output?"
     The log prints `Best energy`, which is the electronic energy only, and then
-    `Total energy (electronic + nuclear repulsion)`; compare the total with the
-    Hartree-Fock reference and with literature values. The report's "Minimum
-    Energy" is the electronic value too. The log also gives the number of energy
+    `Total energy`, which adds the nuclear repulsion and, with `--freeze-core`, the
+    frozen core. Compare the total with the Hartree-Fock reference and with
+    literature values. The report gives both. The log also gives the number of energy
     evaluations and of optimiser steps, the Hamiltonian, mapping and VQE
     times, and, with `--convergence`, whether the optimiser converged. A worked
     example is in

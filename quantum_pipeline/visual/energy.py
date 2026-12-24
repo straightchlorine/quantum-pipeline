@@ -67,7 +67,7 @@ class EnergyPlotter:
             energy_values,
             yerr=stds,
             fmt='o-',
-            label='Energy',
+            label='Electronic energy',
             capsize=5,
             capthick=1,
             elinewidth=1,
@@ -75,7 +75,7 @@ class EnergyPlotter:
         )
 
         plt.xlabel('Iteration')
-        plt.ylabel('Energy (a.u.)')
+        plt.ylabel('Electronic energy (Ha)')
         plt.title(title)
         plt.legend()
         plt.grid()

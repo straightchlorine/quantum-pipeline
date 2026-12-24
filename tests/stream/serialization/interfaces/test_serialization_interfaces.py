@@ -679,9 +679,9 @@ class TestVQEResultInterface(unittest.TestCase):
 
         self.assertIsInstance(schema, dict)
         self.assertEqual(schema['name'], 'VQEResult')
-        self.assertEqual(len(schema['fields']), 10)
+        self.assertEqual(len(schema['fields']), 11)
         field_names = [f['name'] for f in schema['fields']]
-        for field in ('nuclear_repulsion_energy', 'success', 'nfev', 'nit'):
+        for field in ('nuclear_repulsion_energy', 'success', 'nfev', 'nit', 'core_energy'):
             self.assertIn(field, field_names)
 
     def test_serialize(self):
@@ -701,14 +701,25 @@ class TestVQEResultInterface(unittest.TestCase):
         self.mock_initial.assert_called_once_with(self.vqe_result.initial_data)
         self.assertEqual(self.mock_process.call_count, 2)
 
+    def test_serialize_core_energy_zero_is_not_none(self):
+        self.vqe_result.core_energy = np.float64(0.0)
+
+        serialized = self.interface.serialize(self.vqe_result)
+
+        self.assertEqual(serialized['core_energy'], 0.0)
+        self.assertIsNotNone(serialized['core_energy'])
+
     def test_serialize_with_ml_fields(self):
         self.vqe_result.nuclear_repulsion_energy = np.float64(0.7199)
         self.vqe_result.success = True
         self.vqe_result.nfev = 150
         self.vqe_result.nit = 42
+        self.vqe_result.core_energy = np.float64(-7.8)
 
         serialized = self.interface.serialize(self.vqe_result)
 
+        self.assertAlmostEqual(serialized['core_energy'], -7.8)
+        self.assertIsInstance(serialized['core_energy'], float)
         self.assertAlmostEqual(serialized['nuclear_repulsion_energy'], 0.7199)
         self.assertIsInstance(serialized['nuclear_repulsion_energy'], float)
         self.assertTrue(serialized['success'])
@@ -753,6 +764,7 @@ class TestVQEResultInterface(unittest.TestCase):
             self.assertIsNone(deserialized.success)
             self.assertIsNone(deserialized.nfev)
             self.assertIsNone(deserialized.nit)
+            self.assertIsNone(deserialized.core_energy)
 
             mock_initial_deserialize.assert_called_once_with({'mock': 'initial_data'})
             self.assertEqual(mock_process_deserialize.call_count, 2)
@@ -776,10 +788,12 @@ class TestVQEResultInterface(unittest.TestCase):
                 'success': True,
                 'nfev': 150,
                 'nit': 42,
+                'core_energy': -7.8,
             }
 
             deserialized = self.interface.deserialize(data)
 
+            self.assertAlmostEqual(float(deserialized.core_energy), -7.8)
             self.assertAlmostEqual(float(deserialized.nuclear_repulsion_energy), 0.7199)
             self.assertTrue(deserialized.success)
             self.assertEqual(deserialized.nfev, 150)

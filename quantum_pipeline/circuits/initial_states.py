@@ -30,6 +30,10 @@ class HFData:
     num_spatial_orbitals: int
     reference_energy: float | None = None
     nuclear_repulsion_energy: float | None = None
+    # Energy of the frozen core orbitals in Ha.
+    # None - no core was frozen;
+    # 0.0 - the molecule has no core orbital to freeze.
+    core_energy: float | None = None
 
 
 def build_hf_initial_state(hf_data: HFData, mapper: Mapper) -> QuantumCircuit:

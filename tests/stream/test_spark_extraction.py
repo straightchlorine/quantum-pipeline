@@ -11,20 +11,28 @@ Covers new and fixed fields added in QUA-18:
 - schema-independent experiment_id
 """
 
+import json
 import os
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import avro.schema
 import pytest
+
+from quantum_pipeline.stream.serialization.interfaces.vqe import VQEDecoratedResultInterface
 
 # docker/airflow is on the path so `common.*` resolves like it does in the Airflow container
 _AIRFLOW_DIR = Path(__file__).parent.parent.parent / 'docker' / 'airflow'
 sys.path.insert(0, str(_AIRFLOW_DIR))
 sys.path.insert(0, str(_AIRFLOW_DIR / 'scripts'))
 
+from common.raw_schema import RAW_SCHEMA, avro_reader_schema  # noqa: E402
 from quantum_incremental_processing import (  # noqa: E402
+    _match_table_types,
     get_table_configs,
     identify_new_records,
+    read_experiments_by_topic,
     transform_quantum_data,
 )
 
@@ -194,6 +202,7 @@ def _build_schema():
                         StructField('success', BooleanType(), True),
                         StructField('nfev', IntegerType(), True),
                         StructField('nit', IntegerType(), True),
+                        StructField('core_energy', DoubleType(), True),
                     ]
                 ),
             ),
@@ -267,6 +276,7 @@ def _record(initial=None, result=None, **top_level):
             'success': True,
             'nfev': 20,
             'nit': 2,
+            'core_energy': None,
         },
     }
     record['vqe_result']['initial_data'].update(initial or {})
@@ -340,11 +350,22 @@ class TestVQEResults:
             'seed',
             'ansatz_name',
             'nuclear_repulsion_energy',
+            'core_energy',
+            'total_energy',
             'success',
             'nfev',
             'nit',
         ]:
             assert expected in cols, f"'{expected}' missing from vqe_results"
+
+    def test_total_energy_adds_both_constants(self, spark):
+        frame = _frame(spark, _record(result={'core_energy': -7.8}))
+        row = _tables(frame)['vqe_results'].first()
+        assert row['total_energy'] == pytest.approx(-1.15 + 0.715 - 7.8, abs=1e-9)
+
+    def test_total_energy_without_core_energy(self, transformed):
+        row = transformed['vqe_results'].select('total_energy').first()
+        assert row['total_energy'] == pytest.approx(-0.435, abs=1e-9)
 
     def test_nuclear_repulsion_energy_value(self, transformed):
         row = transformed['vqe_results'].select('nuclear_repulsion_energy').first()
@@ -508,12 +529,12 @@ class TestDeterministicExperimentId:
         other = _experiment_id(spark, result={'minimum': -0.5, 'nfev': 99}, total_time=99.0)
         assert _experiment_id(spark) == other
 
-    def test_id_does_not_depend_on_inferred_schema(self, spark, sample_df):
-        """JSON inference sorts fields alphabetically and types ints as long; same id."""
+    def test_id_is_the_same_from_json(self, spark, sample_df):
+        """The raw schema has long where the Avro record has int; same id."""
         import json
 
         raw = json.dumps(_record())
-        json_df = spark.read.json(spark.sparkContext.parallelize([raw]))
+        json_df = spark.read.schema(RAW_SCHEMA).json(spark.sparkContext.parallelize([raw]))
         assert json_df.schema != sample_df.schema
 
         json_id = _tables(json_df)['vqe_results'].select('experiment_id').first()['experiment_id']
@@ -538,7 +559,7 @@ class TestDeterministicExperimentId:
             .first()['experiment_id']
         )
         raw = re.sub(r'-0\.0(?![0-9])', '-0', json.dumps(record))
-        json_df = spark.read.json(spark.sparkContext.parallelize([raw]))
+        json_df = spark.read.schema(RAW_SCHEMA).json(spark.sparkContext.parallelize([raw]))
         json_id = _tables(json_df)['vqe_results'].select('experiment_id').first()['experiment_id']
 
         assert json_id == avro_id
@@ -766,3 +787,108 @@ class TestBatchMetadataIsShared:
         _, date_value, batch_id = seen.pop()
         assert date_value == result.batch.date
         assert batch_id == result.batch.batch_id
+
+
+def _producer_type(avro_type):
+    """Translate a type of the producer's Avro schema to Spark's notation."""
+    if isinstance(avro_type, list):
+        avro_type = next(t for t in avro_type if t != 'null')
+    if isinstance(avro_type, str):
+        return {'int': 'bigint', 'long': 'bigint'}.get(avro_type, avro_type)
+    if avro_type['type'] == 'array':
+        return f'array<{_producer_type(avro_type["items"])}>'
+    if avro_type['type'] == 'record':
+        fields = (f'{f["name"]}:{_producer_type(f["type"])}' for f in avro_type['fields'])
+        return f'struct<{",".join(sorted(fields))}>'
+    return _producer_type(avro_type['type'])
+
+
+def _sorted_type(spark_type):
+    """Spark's notation of `spark_type`, with the fields of every struct in name order."""
+    kind = spark_type.typeName()
+    if kind == 'struct':
+        fields = (f'{f.name}:{_sorted_type(f.dataType)}' for f in spark_type.fields)
+        return f'struct<{",".join(sorted(fields))}>'
+    if kind == 'array':
+        return f'array<{_sorted_type(spark_type.elementType)}>'
+    return spark_type.simpleString()
+
+
+class TestRawSchema:
+    def test_it_has_every_field_the_producer_sends(self, spark):
+        """A field missing here would be dropped from every record without an error."""
+        from pyspark.sql.types import StructType
+
+        producer = VQEDecoratedResultInterface(MagicMock()).schema
+
+        assert _sorted_type(StructType.fromDDL(RAW_SCHEMA)) == _producer_type(producer)
+
+    def test_the_avro_reader_schema_is_valid_and_its_array_items_are_nullable(self, spark):
+        """Spark 4.0.2 rounds the doubles of an array to single precision if they are not."""
+        schema = avro_reader_schema()
+        avro.schema.parse(schema)
+
+        fields = {f['name']: f['type'][1] for f in json.loads(schema)['fields']}
+        result = {f['name']: f['type'][1] for f in fields['vqe_result']['fields']}
+
+        assert result['optimal_parameters'] == {'type': 'array', 'items': ['null', 'double']}
+
+
+class TestReadJson:
+    def test_types_do_not_depend_on_the_data(self, spark, tmp_path):
+        """The JSON sink writes 0.0 as 0, and some fields are empty in every record."""
+        record = _record(result={'nuclear_repulsion_energy': 0})
+        record['molecule']['molecule_data'].update(coords=[[0, 0, 0], [0, 0, 1]], masses=None)
+        for row in record['vqe_result']['iteration_list']:
+            row['std'] = 0
+        topic = tmp_path / 'experiment.vqe'
+        topic.mkdir()
+        (topic / 'run.json').write_text(json.dumps(record))
+
+        tables = _tables(read_experiments_by_topic(spark, f'file://{tmp_path}/', topic.name))
+
+        results = dict(tables['vqe_results'].dtypes)
+        assert results['nuclear_repulsion_energy'] == 'double'
+        assert results['maxcv'] == 'double'
+        assert results['default_shots'] == 'bigint'
+        assert dict(tables['vqe_iterations'].dtypes)['energy_std_dev'] == 'double'
+        molecules = dict(tables['molecules'].dtypes)
+        assert molecules['coordinates'] == 'array<array<double>>'
+        assert molecules['atomic_masses'] == 'array<double>'
+
+    def test_a_broken_file_stops_the_job(self, spark, tmp_path):
+        topic = tmp_path / 'experiment.vqe'
+        topic.mkdir()
+        (topic / 'run.json').write_text(json.dumps(_record())[:-40])
+
+        with pytest.raises(Exception, match=r'run\.json'):  # the message names the file
+            read_experiments_by_topic(spark, f'file://{tmp_path}/', topic.name).collect()
+
+
+class TestMatchTableTypes:
+    def test_values_that_fit_take_the_types_of_the_table(self, spark):
+        table = spark.createDataFrame([(None, 0)], 'default_shots string, energy_std_dev bigint')
+        rows = spark.createDataFrame(
+            [(1024, 0.0, -7.8), (None, None, None)],
+            'default_shots bigint, energy_std_dev double, extra double',
+        )
+
+        matched = _match_table_types(rows, table)
+
+        assert matched.dtypes == [
+            ('default_shots', 'string'),
+            ('energy_std_dev', 'bigint'),
+            ('extra', 'double'),
+        ]
+        assert [tuple(r) for r in matched.collect()] == [('1024', 0, -7.8), (None, None, None)]
+
+    @pytest.mark.parametrize(
+        'table_type, row_type, value',
+        [('bigint', 'double', 0.11), ('string', 'array<double>', [6.94, 1.008])],
+    )
+    def test_a_value_that_does_not_fit_is_refused(self, spark, table_type, row_type, value):
+        table = spark.createDataFrame([(None,)], f'x {table_type}')
+        rows = spark.createDataFrame([(value,)], f'x {row_type}')
+
+        with pytest.raises(ValueError, match='Drop the Iceberg tables'):
+            _match_table_types(rows, table)

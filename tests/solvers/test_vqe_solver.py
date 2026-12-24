@@ -2812,3 +2812,56 @@ class TestVQESolverConfiguration:
         assert solver1.max_steps == 10
         assert solver2.max_steps == 20
         assert solver1 is not solver2
+
+
+class TestEnergyOffsets:
+    @staticmethod
+    def _solver(hamiltonian, backend_config, core_energy):
+        hf_data = HFData(
+            num_particles=(1, 1),
+            num_spatial_orbitals=2,
+            nuclear_repulsion_energy=0.715,
+            core_energy=core_energy,
+        )
+        return _make_solver(hamiltonian, backend_config, hf_data=hf_data)
+
+    def test_core_energy_from_hf_data_reaches_the_result(self, hamiltonian, backend_config):
+        solver = self._solver(hamiltonian, backend_config, -7.8)
+        solver.init_data = MagicMock()
+        solver.vqe_process = [
+            VQEProcess(iteration=1, parameters=np.array([0.5]), result=np.float64(-1.5), std=0.0)
+        ]
+
+        result = solver._build_result(STOP_REASON_CONVERGED, True, 1.0)
+
+        assert solver._core_energy == np.float64(-7.8)
+        assert result.core_energy == np.float64(-7.8)
+        assert float(result.total_energy) == pytest.approx(-1.5 + 0.715 - 7.8, abs=1e-12)
+
+    def test_core_energy_is_none_without_hf_data(self, hamiltonian, backend_config):
+        assert _make_solver(hamiltonian, backend_config)._core_energy is None
+
+    def test_the_log_names_the_frozen_core_only_when_there_is_one(
+        self, hamiltonian, backend_config
+    ):
+        lines = {}
+        for core in (None, -7.8):
+            solver = self._solver(hamiltonian, backend_config, core)
+            solver.init_data = MagicMock()
+            solver.vqe_process = [
+                VQEProcess(iteration=1, parameters=np.array([0.5]), result=np.float64(-1), std=0.0)
+            ]
+            result = solver._build_result(STOP_REASON_CONVERGED, True, 1.0)
+            with patch.object(solver, 'logger') as logger:
+                solver._log_outcome(result)
+            lines[core] = [c.args[0] for c in logger.info.call_args_list]
+
+        assert lines[None][1:] == [
+            '  Total energy (electronic + nuclear repulsion): -0.28500000 Ha',
+            '  Nuclear repulsion: 0.71500000 Ha',
+        ]
+        assert lines[-7.8][1:] == [
+            '  Total energy (electronic + nuclear repulsion + frozen core): -8.08500000 Ha',
+            '  Nuclear repulsion: 0.71500000 Ha',
+            '  Frozen core: -7.80000000 Ha',
+        ]

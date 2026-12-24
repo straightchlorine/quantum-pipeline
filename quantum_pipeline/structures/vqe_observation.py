@@ -1,3 +1,10 @@
+"""Records of a VQE run.
+
+Energies come in two kinds, both in Hartree. The electronic energy is what the optimiser
+minimises: `VQEProcess.result` and `VQEResult.minimum`. The total energy adds two constants to
+it, the nuclear repulsion and the energy of the frozen core; `VQEResult.total_energy` adds them.
+"""
+
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -94,13 +101,20 @@ class VQEResult:
     # After an evaluation limit this row can lie beyond the last step row,
     # no step row need reach the minimum.
     minimum_evaluation: int | None = None
+    # Energy of the frozen core orbitals.
+    # None - no core was frozen; 0.0 - the molecule has no core orbital to freeze.
+    core_energy: np.float64 | None = None
+
+    @property
+    def energy_offset(self) -> np.float64:
+        """Nuclear repulsion plus frozen core, in Ha; a missing one counts as zero."""
+        constants = (self.nuclear_repulsion_energy, self.core_energy)
+        return np.float64(sum(c for c in constants if c is not None))
 
     @property
     def total_energy(self) -> np.float64:
-        """Total energy = electronic (VQE minimum) + nuclear repulsion."""
-        if self.nuclear_repulsion_energy is not None:
-            return self.minimum + self.nuclear_repulsion_energy
-        return self.minimum
+        """Electronic minimum plus nuclear repulsion plus frozen core, in Ha."""
+        return self.minimum + self.energy_offset
 
 
 @dataclass

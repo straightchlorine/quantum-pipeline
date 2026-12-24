@@ -53,6 +53,7 @@ def execute_simulation(**kwargs):
         no_analytic=kwargs.get('no_analytic', False),
         seed=kwargs.get('seed'),
         init_strategy=kwargs.get('init_strategy', 'random'),
+        freeze_core=kwargs.get('freeze_core', False),
         report=kwargs['report'],
         kafka=kwargs['kafka'],
         kafka_config=kwargs['kafka_config'] if kwargs['kafka'] else None,

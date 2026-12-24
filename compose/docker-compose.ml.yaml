@@ -199,7 +199,8 @@ services:
     networks:
       - quantum-net
     healthcheck:
-      test: ["CMD", "curl", "--fail", "-s", "http://localhost:8081/subjects"]
+      # not curl: the image drops it from 8.4 on
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8081/subjects')"]
       interval: 5s
       timeout: 3s
       retries: 3

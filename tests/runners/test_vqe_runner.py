@@ -1,6 +1,7 @@
 import json
 from unittest.mock import ANY, MagicMock, Mock, patch
 
+import numpy as np
 import pytest
 from kafka.errors import KafkaError
 from pyscf import lib
@@ -9,10 +10,14 @@ from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
 from quantum_pipeline.configs.module.security import SecurityConfig
-from quantum_pipeline.runners.vqe_runner import VQERunner
+from quantum_pipeline.runners.vqe_runner import VQERunner, VQERunOutput
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError
 from quantum_pipeline.stream.kafka_interface import KafkaProducerError
-from quantum_pipeline.structures.vqe_observation import STOP_REASON_MAX_STEPS, VQEDecoratedResult
+from quantum_pipeline.structures.vqe_observation import (
+    STOP_REASON_MAX_STEPS,
+    VQEDecoratedResult,
+    VQEResult,
+)
 
 
 def _mock_result(iteration_list=None, optimal_parameters=None):
@@ -20,6 +25,9 @@ def _mock_result(iteration_list=None, optimal_parameters=None):
     result = Mock()
     result.minimum = -1.0
     result.total_energy = -1.0
+    result.nuclear_repulsion_energy = None
+    result.core_energy = None
+    result.energy_offset = 0.0
     result.iteration_list = [0.5, 0.0, -0.5, -1.0] if iteration_list is None else iteration_list
     result.step_list = [0.5, 0.0, -0.5]
     result.budget_hit = False
@@ -207,6 +215,9 @@ class TestVQERunner:
         runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
         result = Mock(
             total_energy=-1.0,
+            minimum=-1.0,
+            nuclear_repulsion_energy=None,
+            core_energy=None,
             iteration_list=[0.5, 0.0, -1.0],
             step_list=[0.5, 0.0, -1.0],
             optimal_parameters=[0.1],
@@ -234,6 +245,8 @@ class TestVQERunner:
         runner.report_gen = MagicMock()
         vqe_result = Mock(
             minimum=-1.0,
+            total_energy=-0.285,
+            energy_offset=0.715,
             iteration_list=[0.5, -1.0],
             step_list=[0.5, -1.0],
             nfev=2,
@@ -255,6 +268,9 @@ class TestVQERunner:
         assert metrics['Minimum from evaluation'] == 2
         assert metrics['nfev'] == 2
         assert metrics['nit'] == 1
+        assert metrics['Minimum Energy (total)'] == '-0.285000 Ha'
+        assert metrics['Minimum Energy (electronic)'] == '-1.000000 Ha'
+        assert metrics['Energy offset (nuclear repulsion + frozen core)'] == '0.715000 Ha'
 
     def test_initialization_with_molecule_index(self):
         """Test VQERunner initialization with molecule_index parameter."""
@@ -356,6 +372,86 @@ class TestVQERunner:
             assert hf_data.num_particles == (1, 1)
             assert hf_data.num_spatial_orbitals == 2
             assert hf_data.reference_energy == -1.117
+
+    def test_provide_hamiltonian_without_freeze_core_leaves_core_energy_none(self):
+        with (
+            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
+            patch('quantum_pipeline.runners.vqe_runner.FreezeCoreTransformer') as mock_transformer,
+        ):
+            mock_driver.return_value.run.return_value = Mock(
+                num_particles=(1, 1),
+                num_spatial_orbitals=2,
+                reference_energy=-1.117,
+                **{'second_q_ops.return_value': [Mock()]},
+            )
+
+            _, hf_data = VQERunner(filepath='dummy.xyz', basis_set='sto3g').provide_hamiltonian(
+                Mock()
+            )
+
+        assert hf_data.core_energy is None
+        mock_transformer.assert_not_called()
+
+    def test_provide_hamiltonian_applies_freeze_core_transformer(self):
+        full = Mock(num_particles=(2, 2), num_spatial_orbitals=6)
+        frozen = Mock(num_particles=(1, 1), num_spatial_orbitals=5, reference_energy=-7.86)
+        frozen.second_q_ops.return_value = [Mock()]
+        frozen.hamiltonian.constants = {
+            'nuclear_repulsion_energy': 0.99,
+            'FreezeCoreTransformer': -7.8,
+        }
+        with (
+            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
+            patch('quantum_pipeline.runners.vqe_runner.FreezeCoreTransformer') as mock_transformer,
+        ):
+            # a Mock has no __name__, and the runner looks the energy up by it
+            mock_transformer.__name__ = 'FreezeCoreTransformer'
+            mock_transformer.return_value.transform.return_value = frozen
+            mock_driver.return_value.run.return_value = full
+
+            runner = VQERunner(filepath='dummy.xyz', basis_set='sto3g', freeze_core=True)
+            _, hf_data = runner.provide_hamiltonian(Mock())
+
+        mock_transformer.return_value.transform.assert_called_once_with(full)
+        assert hf_data.core_energy == -7.8
+        assert hf_data.num_spatial_orbitals == 5
+        assert hf_data.num_particles == (1, 1)
+
+    def test_provide_hamiltonian_rejects_empty_active_space(self):
+        with patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver:
+            mock_driver.return_value.run.return_value = Mock(
+                num_particles=(0, 0),
+                num_spatial_orbitals=2,
+                **{'second_q_ops.return_value': [Mock()]},
+            )
+
+            with pytest.raises(ValueError, match='Active space'):
+                VQERunner(filepath='dummy.xyz', basis_set='sto3g').provide_hamiltonian(Mock())
+
+    def test_metrics_data_carries_the_total_and_its_parts(self):
+        result = VQEResult(
+            initial_data=MagicMock(),
+            iteration_list=[],
+            minimum=np.float64(-1.85),
+            optimal_parameters=np.array([0.0]),
+            maxcv=None,
+            minimization_time=np.float64(1.0),
+            nuclear_repulsion_energy=np.float64(0.715),
+        )
+        run = VQERunOutput(
+            result=result,
+            hamiltonian_time=0.0,
+            mapping_time=0.0,
+            vqe_time=0.0,
+            hf_reference_energy=None,
+        )
+
+        metrics = VQERunner(filepath='dummy.xyz')._build_metrics_data(0, 'H2', run, 1.0, {})
+
+        assert metrics['minimum_energy'] == pytest.approx(-1.135)
+        assert metrics['electronic_minimum_energy'] == pytest.approx(-1.85)
+        assert metrics['nuclear_repulsion_energy'] == pytest.approx(0.715)
+        assert metrics['core_energy'] == 0.0  # pushed, so an older value cannot stay behind
 
     def test_provide_hamiltonian_runs_pyscf_on_one_thread_and_restores_the_count(self):
         """Threaded PySCF sums in a timing-dependent order; the simulation keeps its threads."""

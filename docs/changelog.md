@@ -10,6 +10,33 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## [3.1.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.1.0)
+
+Simulate a molecule without its core electrons, on fewer qubits. The flag is off by default, and
+energies without it stay as they were.
+
+### New
+
+- `--freeze-core` leaves the core electrons out of the simulation and adds their energy to the
+  total. LiH then needs 10 qubits instead of 12; see
+  [`--freeze-core`](usage/configuration.md#-freeze-core).
+- The PDF report shows the total energy next to the electronic one, which used to be the only one
+  there. Prometheus has new metrics for the electronic energy, the nuclear repulsion and the frozen
+  core.
+- The Kafka record has a new `core_energy` field. The `vqe_results` table has new `core_energy` and
+  `total_energy` columns, which stay empty for older rows.
+
+### Fixed
+
+- The processing DAG failed with "Cannot change column type" when exact runs came first and a
+  `--shots` run later. New tables are fine. With older ones the DAG can now stop with "New rows do
+  not fit"; then
+  [rebuild the tables](reference/troubleshooting.md#rebuild-the-iceberg-tables).
+- With the Kafka Connect sink, parameters and coordinates were stored in single precision. Rebuild
+  the tables right after the upgrade, or the DAG stores the old runs a second time. The default
+  sink, Redpanda Connect, was not affected.
+
+---
 ## [3.0.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.0.0)
 
 Optimiser steps and energy evaluations now have separate limits, and every result says

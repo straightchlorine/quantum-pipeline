@@ -48,6 +48,7 @@ by
 | Simulation | `--ansatz-reps` / `-ar` | int | `2` | Ansatz circuit repetitions |
 | Simulation | `--ibm` | flag | `false` | Use IBM Quantum backend (disables local Aer) |
 | Simulation | `--min-qubits` | int | `None` | Minimum qubit count (IBM only) |
+| Simulation | `--freeze-core` | flag | `false` | Leave out the core electrons, for fewer qubits |
 | VQE | `--max-steps` | int | `300` | Maximum optimiser steps; ignored under `--convergence` |
 | VQE | `--max-iterations` | int | none | Deprecated alias of `--max-steps`; cannot be combined with it |
 | VQE | `--max-evaluations` | int | `30000` | Ceiling on energy evaluations, independent of `--max-steps`; also the bound under `--convergence` |
@@ -166,6 +167,27 @@ including the default `L-BFGS-B`, refuses sampled shots.
 ### `--min-qubits`
 
 Minimum qubit count for IBM backend selection. Only valid with `--ibm`.
+
+### `--freeze-core`
+
+Leaves the core electrons out of the simulation: the innermost electrons of every
+atom heavier than helium. Off by default.
+
+Each orbital frozen this way saves two qubits. LiH then needs 10 instead of 12 at
+STO-3G, BeH\(_2\) and H\(_2\)O 12 instead of 14, and NH\(_3\) 14 instead of 16.
+H\(_2\) has no core electrons, so the flag changes nothing there.
+
+The frozen electrons still count in the energy. The pipeline computes their part
+once and adds it to the total, so totals with and without the flag can be compared.
+The exact total ends up less than 0.4 mHa higher for LiH, BeH\(_2\), H\(_2\)O and
+NH\(_3\). This was computed with PySCF at STO-3G, for the geometries in
+`data/molecules.thesis.json`.
+
+- **Total energy** - the log, the PDF report, the `qp_vqe_minimum_energy` metric and
+  the `total_energy` column of the `vqe_results` table.
+- **Electronic energy** - the total without the nuclear repulsion and the frozen
+  core. The evaluation and step rows hold it, and so does the `minimum_energy` column
+  of `vqe_results`.
 
 ## VQE Flags
 

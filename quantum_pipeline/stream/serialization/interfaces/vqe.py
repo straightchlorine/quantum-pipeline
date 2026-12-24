@@ -318,6 +318,7 @@ class VQEResultInterface(AvroInterfaceBase[VQEResult]):
                 {'name': 'success', 'type': ['null', 'boolean'], 'default': None},
                 {'name': 'nfev', 'type': ['null', 'int'], 'default': None},
                 {'name': 'nit', 'type': ['null', 'int'], 'default': None},
+                {'name': 'core_energy', 'type': ['null', 'double'], 'default': None},
             ],
         }
         self.registry.register_schema(self.SCHEMA_NAME, deepcopy(schema))
@@ -337,6 +338,7 @@ class VQEResultInterface(AvroInterfaceBase[VQEResult]):
             'success': bool(obj.success) if obj.success is not None else None,
             'nfev': int(obj.nfev) if obj.nfev is not None else None,
             'nit': int(obj.nit) if obj.nit is not None else None,
+            'core_energy': float(obj.core_energy) if obj.core_energy is not None else None,
         }
 
     def deserialize(self, data: dict[str, Any]) -> VQEResult:
@@ -353,6 +355,9 @@ class VQEResultInterface(AvroInterfaceBase[VQEResult]):
             success=bool(data['success']) if data.get('success') is not None else None,
             nfev=int(data['nfev']) if data.get('nfev') is not None else None,
             nit=int(data['nit']) if data.get('nit') is not None else None,
+            core_energy=float64(data['core_energy'])
+            if data.get('core_energy') is not None
+            else None,
         )
 
 

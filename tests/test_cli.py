@@ -34,6 +34,15 @@ def _run(**overrides):
     return mock_runner.call_args.kwargs
 
 
+def test_freeze_core_forwarded_to_runner():
+    assert _run(freeze_core=True)['freeze_core'] is True
+
+
+def test_freeze_core_absent_from_config_defaults_false():
+    # An old run_configs/ dump has no such key.
+    assert _run()['freeze_core'] is False
+
+
 def test_convergence_clears_explicit_max_steps():
     """VQESolver rejects both limits at once, so an explicit cap must be dropped, not passed."""
     call = _run(convergence=True, max_steps=500)

@@ -57,6 +57,8 @@ def test_append_merges_schema_through_the_v2_writer(monkeypatch):
     new_rows = MagicMock()
     new_rows.count.return_value = 3
     monkeypatch.setattr(qip, 'identify_new_records', lambda *_args: new_rows)
+    matched = MagicMock()
+    monkeypatch.setattr(qip, '_match_table_types', lambda *_args: matched)
 
     frame = MagicMock()
     frame.isEmpty.return_value = False
@@ -64,8 +66,8 @@ def test_append_merges_schema_through_the_v2_writer(monkeypatch):
     tag, count = qip.process_incremental_data(spark, frame, 'molecules', ['experiment_id'], 'a-b')
 
     assert (tag, count) == ('v_incr_ab', 3)
-    new_rows.writeTo.assert_called_once_with(f'{qip.CATALOG_FQN}.molecules')
-    merge = new_rows.writeTo.return_value.option
+    matched.writeTo.assert_called_once_with(f'{qip.CATALOG_FQN}.molecules')
+    merge = matched.writeTo.return_value.option
     merge.assert_called_once_with('mergeSchema', 'true')
     merge.return_value.option.assert_called_once_with('check-ordering', 'false')
     merge.return_value.option.return_value.append.assert_called_once_with()
@@ -130,3 +132,16 @@ def test_append_with_no_new_keys_writes_nothing(monkeypatch):
 
     new_rows.writeTo.assert_not_called()
     spark.sql.assert_not_called()
+
+
+def test_avro_files_are_read_with_the_fixed_schema(monkeypatch):
+    """Spark alone would take the schema of one file, and can drop fields of the others."""
+    monkeypatch.setattr(qip, 'avro_reader_schema', lambda: 'the schema')
+    spark = MagicMock()
+    reader = spark.read.format.return_value.option.return_value.option.return_value
+
+    df = qip.read_experiments_by_topic(spark, 's3a://raw/', 'experiment.vqe')
+
+    reader.option.assert_called_once_with('avroSchema', 'the schema')
+    reader.option.return_value.load.assert_called_once_with('s3a://raw/experiment.vqe')
+    assert df is reader.option.return_value.load.return_value.cache.return_value

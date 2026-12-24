@@ -34,7 +34,10 @@ VQE execution metrics are exported after each simulation completes. These includ
 | Hamiltonian Build Time | `qp_vqe_hamiltonian_time` | Gauge | Time to construct the molecular Hamiltonian |
 | Qubit Mapping Time | `qp_vqe_mapping_time` | Gauge | Time for fermionic-to-qubit operator mapping |
 | VQE Optimization Time | `qp_vqe_vqe_time` | Gauge | Time spent in VQE optimization loop |
-| Minimum Energy | `qp_vqe_minimum_energy` | Gauge | Best energy found during optimization (Hartree) |
+| Minimum Energy | `qp_vqe_minimum_energy` | Gauge | Best total energy found: electronic + nuclear repulsion + frozen core (Hartree) |
+| Electronic Minimum Energy | `qp_vqe_electronic_minimum_energy` | Gauge | Best electronic energy found (Hartree) |
+| Nuclear Repulsion Energy | `qp_vqe_nuclear_repulsion_energy` | Gauge | Energy of the nuclear repulsion (Hartree) |
+| Core Energy | `qp_vqe_core_energy` | Gauge | Energy of the frozen core (Hartree); `0` without `--freeze-core` |
 | Evaluations Count | `qp_vqe_iterations_count` | Gauge | Energy evaluations recorded for the run |
 | Steps Count | `qp_vqe_steps_count` | Gauge | Optimiser steps recorded (the starting point is not a step) |
 | Function Evaluations | `qp_vqe_nfev` | Gauge | Energy evaluations the run made, the same number as `qp_vqe_iterations_count`; see [What a Run Records](../usage/configuration.md#what-a-run-records) |
@@ -141,6 +144,9 @@ qp_vqe_nfev{container_type, molecule_id, molecule_symbols, optimizer, backend_ty
 qp_vqe_nit{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
 qp_vqe_budget_hit{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
 qp_vqe_minimum_energy{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_electronic_minimum_energy{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_nuclear_repulsion_energy{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
+qp_vqe_core_energy{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
 qp_vqe_optimal_parameters_count{container_type, molecule_id, molecule_symbols, optimizer, backend_type, basis_set, stop_reason}
 
 # HF Reference Metrics

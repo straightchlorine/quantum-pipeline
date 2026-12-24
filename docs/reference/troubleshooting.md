@@ -276,6 +276,25 @@ Also verify that Garage is running:
 docker compose ps garage
 ```
 
+### Rebuild the Iceberg Tables
+
+**Symptom:** The `quantum_feature_processing` DAG fails with "New rows do not fit the column types of the table", or the [changelog](../changelog.md) of a release asks for a rebuild.
+
+**Cause:** Before 3.1.0, Spark took the column types from the first runs it processed. A column that held only whole numbers at that time cannot store a fraction later.
+
+**Solution:** Delete the tables; the DAG fills them again from the raw files. This removes every Iceberg table of the pipeline with its snapshots, the two ML tables included. The commands also work with an external S3 service.
+
+```bash
+# Count the raw files, one per run. Only these runs come back.
+docker exec ml-airflow-worker rclone lsf -R --files-only garage:raw-results/experiments | wc -l
+
+# Delete the tables
+docker exec ml-airflow-worker rclone purge garage:features/warehouse/quantum_features
+
+# Fill them again; the ML DAG starts by itself afterwards
+docker exec ml-airflow-scheduler airflow dags trigger quantum_feature_processing
+```
+
 ## Airflow Issues
 
 ### DAG Not Visible in Web UI
