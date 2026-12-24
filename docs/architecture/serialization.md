@@ -30,12 +30,10 @@ or swap in the Kafka Connect alternative, which uses the Confluent S3 sink with
 `AvroConverter`. That path is an override compose file layered on top of the base
 stack; for the exact two-file invocation, see
 [Docker Compose - Confluent Kafka Connect](../deployment/docker-compose.md#alternative-confluent-kafka-connect).
-The Spark processing scripts read both formats, and a record gets the same
-`experiment_id` from either one: the id hashes an explicit, typed list of
-fields, not the inferred schema. The column types can still differ. JSON schema
-inference gives `bigint` where Avro has `int`, so an append into an existing
-table that was created from the other source can fail on the column type. Keep
-one connector per warehouse.
+Spark reads both formats with one fixed schema, so a run gets the same
+`experiment_id` and the same column types from either one. Still, keep one connector
+per warehouse: as soon as a topic has an Avro file, Spark no longer reads its JSON
+files.
 
 For general Avro concepts, see the [Apache Avro specification](https://avro.apache.org/docs/current/specification/).
 
@@ -118,7 +116,7 @@ graph LR
 |---|---|---|
 | `initial_data` | VQEInitialData | Backend, ansatz, initial parameters |
 | `iteration_list` | array of VQEProcess | Per-evaluation energy and parameters |
-| `minimum` | double | Lowest energy found |
+| `minimum` | double | Lowest electronic energy found |
 | `optimal_parameters` | array of double | Best parameter values |
 | `maxcv` | double (nullable) | Maximum constraint violation |
 | `minimization_time` | double | Optimization wall time (seconds) |
@@ -126,6 +124,7 @@ graph LR
 | `success` | boolean (nullable) | Whether the run converged; false when the package stopped it |
 | `nfev` | int (nullable) | Energy evaluations the run made, the length of `iteration_list` |
 | `nit` | int (nullable) | Optimiser steps recorded, for every optimiser |
+| `core_energy` | double (nullable) | Energy of the frozen core; null without `--freeze-core` |
 
 The Kafka record leaves out the step rows, the wall time and gradient norm of each
 row, and the stop details. See

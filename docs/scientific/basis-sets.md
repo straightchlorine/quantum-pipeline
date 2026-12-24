@@ -15,7 +15,9 @@ The pipeline accepts three basis sets with `--basis` (default `sto3g`) and rejec
 any other name before a run starts. It hands the choice to
 [PySCF](https://pyscf.org/user/gto.html), which computes the Hamiltonian, and
 takes the Hartree-Fock data from it: the electron count, the orbital count, the
-Hartree-Fock energy and the nuclear repulsion energy. The data feeds the start
+Hartree-Fock energy and the nuclear repulsion energy. With
+[`--freeze-core`](../usage/configuration.md#-freeze-core) the counts cover only the
+electrons and orbitals that are left. The data feeds the start
 state of [ExcitationPreserving](vqe-algorithm.md#excitationpreserving), the
 [Hartree-Fock start](vqe-algorithm.md#hartree-fock-initialization) and
 [the pipeline's own score](benchmarking-20-qubits.md#what-the-pipelines-own-score-says).

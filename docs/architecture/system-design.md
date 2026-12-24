@@ -107,7 +107,7 @@ graph LR
     style GRAF fill:#e8f5e9,color:#1b5e20
 ```
 
-**VQE metrics**: `qp_vqe_total_time`, `qp_vqe_hamiltonian_time`, `qp_vqe_mapping_time`, `qp_vqe_vqe_time`, `qp_vqe_minimum_energy`, `qp_vqe_iterations_count`, `qp_vqe_steps_count`, `qp_vqe_nfev`, `qp_vqe_nit`, `qp_vqe_budget_hit`, `qp_vqe_optimal_parameters_count`
+**VQE metrics**: `qp_vqe_total_time`, `qp_vqe_hamiltonian_time`, `qp_vqe_mapping_time`, `qp_vqe_vqe_time`, `qp_vqe_minimum_energy`, `qp_vqe_electronic_minimum_energy`, `qp_vqe_nuclear_repulsion_energy`, `qp_vqe_core_energy`, `qp_vqe_iterations_count`, `qp_vqe_steps_count`, `qp_vqe_nfev`, `qp_vqe_nit`, `qp_vqe_budget_hit`, `qp_vqe_optimal_parameters_count`
 
 **HF reference metrics**: `qp_vqe_reference_energy`, `qp_vqe_energy_error_hartree`, `qp_vqe_energy_error_millihartree`, `qp_vqe_hf_deviation_score`
 
