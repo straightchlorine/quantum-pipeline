@@ -109,6 +109,7 @@ graph LR
 | `molecule_id` | int | Index of molecule in input file |
 | `performance_start` | string (nullable) | System metrics snapshot at start |
 | `performance_end` | string (nullable) | System metrics snapshot at end |
+| `geometry_scale` | double | The `--geometry-scale` of the run; `molecule` holds the scaled coordinates |
 
 ### VQEResult
 
@@ -182,7 +183,7 @@ The pipeline does not change the registry's default compatibility mode
 header, so consumers always know which version to use for decoding.
 
 When a field is added to a dataclass, the corresponding interface's schema
-property is updated with a nullable default. This keeps older and newer messages
+property gets it with a default value. This keeps older and newer messages
 decodable by the same consumer.
 
 !!! info "Kafka Connect"

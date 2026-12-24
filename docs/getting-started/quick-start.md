@@ -12,6 +12,9 @@ Run a VQE simulation for the H\(_2\) molecule in a few steps.
 The repository includes `data/molecules.json` with 9 molecules (H\(_2\), H\(_2\)O, He\(_2\), LiH, BeH,
 BH, CH\(_4\), NH\(_3\), N\(_2\)). You can use it directly.
 
+`data/molecules.grid.json` holds 11 molecules at their equilibrium geometry, with the
+qubit count each one needs under [`--freeze-core`](../usage/configuration.md#-freeze-core).
+
 To create your own file, use this JSON format:
 
 ```json
