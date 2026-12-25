@@ -29,8 +29,17 @@ class TestRealAndImaginaryParts:
         real, imaginary = _bars(ax, 'get_width')
         np.testing.assert_allclose(real, [0.5, -0.4, 0.004])
         np.testing.assert_allclose(imaginary, [0.1, 0.0, 0.002])
-        assert ax.get_legend_handles_labels()[1] == ['Real', 'Imaginary']
+        assert [t.get_text() for t in ax.get_legend().get_texts()] == ['Real', 'Imaginary']
         assert ax.get_title() == 'H2'
+        assert (ax.get_xlabel(), ax.get_ylabel()) == ('Coefficient Value', 'Term Index / Label')
+
+        # the two bars of a term lie next to each other, on both sides of its tick
+        lower, upper = (
+            [(b.get_y(), b.get_y() + b.get_height()) for b in c] for c in ax.containers
+        )
+        for tick, (_, lower_end), (upper_start, _) in zip(range(3), lower, upper, strict=True):
+            assert lower_end == pytest.approx(tick) == upper_start
+        assert upper[0][1] < lower[1][0]  # with a gap to the next term
 
     @pytest.mark.parametrize(
         ('threshold', 'labels'),
@@ -47,6 +56,13 @@ class TestRealAndImaginaryParts:
         OperatorViewer.plot_operator_coefficients(op, symbols=['H'])
 
         assert _labels(figure().axes[0].yaxis) == ['ZZ']
+
+    def test_small_terms_with_only_an_imaginary_part_get_a_bar(self, figure):
+        op = [('ZZ', 1.0 + 0j), ('XX', 0.004j)]
+
+        OperatorViewer.plot_operator_coefficients(op, symbols=['H'])
+
+        assert _labels(figure().axes[0].yaxis) == ['ZZ', 'Other']
 
     def test_long_operators_are_thinned_evenly(self, figure):
         op = [(f'P{i}', 1.0 + i + 0j) for i in range(9)]
@@ -75,6 +91,9 @@ class TestMagnitudeAndPhase:
         np.testing.assert_allclose(_bars(phase, 'get_height')[0], [np.pi / 2, np.pi, np.pi / 2])
         assert magnitude.get_title() == 'H2 - Magnitude'
         assert phase.get_title() == 'H2 - Phase'
+        assert magnitude.get_xlabel() == phase.get_xlabel() == 'Term Index'
+        assert magnitude.get_ylabel() == 'Coefficient Magnitude'
+        assert phase.get_ylabel() == 'Coefficient Phase (radians)'
 
     @pytest.mark.filterwarnings('error')
     def test_no_other_bar_when_every_term_counts(self, figure):

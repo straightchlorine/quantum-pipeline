@@ -178,6 +178,12 @@ def test_bad_value_is_refused_naming_the_flag(refused, flag, value):
     assert f'{flag}: ' in refused(f'{flag}={value}')
 
 
+def test_the_output_folders_are_created(command_line, tmp_path):
+    command_line()
+
+    assert (tmp_path / 'gen' / 'graphs').is_dir()
+
+
 def test_file_is_required(command_line, monkeypatch, capsys):
     parser = command_line()
     monkeypatch.setattr('sys.argv', ['quantum-pipeline'])

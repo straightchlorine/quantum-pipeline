@@ -1,5 +1,6 @@
 """Predicting whether a run will converge from its first K iterations."""
 
+import itertools
 import logging
 import pickle
 from contextlib import nullcontext
@@ -13,6 +14,7 @@ from quantum_pipeline.ml.convergence.features import (
     compute_horizon_features,
     get_horizon_feature_names,
 )
+from quantum_pipeline.ml.convergence.models import build_logistic_regression_classifier
 from quantum_pipeline.ml.convergence.predictor import ConvergencePredictor
 from quantum_pipeline.ml.convergence.results import ConvergencePredictorResults, FoldResult
 from quantum_pipeline.ml.convergence.synthetic import generate_synthetic_trajectories
@@ -61,11 +63,11 @@ def _falling_or_flat(per_molecule=6, steps=8):
 class TestFeatures:
     def test_values_of_a_known_run(self):
         run = _run(
-            [-1.0, -1.5, -1.4, -1.4, -1.8, -9.0],
-            energy_delta=[None, -0.5, 0.1, 0.0, -0.4, -7.2],
-            energy_moving_std_5=[None, 0.35, 0.26, 0.22, 0.28, 3.1],
-            steps_since_improvement=[0, 0, 1, 2, 0, 0],
-            is_new_minimum=[True, True, False, False, True, True],
+            [-1.0, -0.9, -0.8, -0.9, -1.8, -9.0],
+            energy_delta=[None, 0.1, 0.2, -0.1, -0.9, -7.2],
+            energy_moving_std_5=[None, 0.07, 0.1, 0.08, 0.41, 3.3],
+            steps_since_improvement=[0, 1, 2, 3, 0, 0],
+            is_new_minimum=[True, False, False, False, True, True],
             parameter_delta_norm=[None, 0.4, 0.2, 0.2, 0.0, 9.0],
             molecule_name='H2',
             num_qubits=4,
@@ -80,14 +82,14 @@ class TestFeatures:
         assert np.isnan(features.pop('energy_delta_k1'))
         assert features == {
             'experiment_id': 'run',
-            'energy_delta_k2': -0.5,
-            'energy_delta_k3': 0.1,
-            'energy_delta_k4': 0.0,
-            'energy_delta_k5': -0.4,
-            'energy_slope_first5': pytest.approx(-0.15),
-            'energy_moving_std_5_at_k': 0.28,
+            'energy_delta_k2': 0.1,
+            'energy_delta_k3': 0.2,
+            'energy_delta_k4': -0.1,
+            'energy_delta_k5': -0.9,
+            'energy_slope_first5': pytest.approx(-0.16),
+            'energy_moving_std_5_at_k': 0.41,
             'steps_since_improvement_at_k5': 0.0,
-            'longest_plateau_first5': 2.0,
+            'longest_plateau_first5': 3.0,
             'param_delta_norm_mean_k5': pytest.approx(0.2),
             'param_delta_norm_std_k5': pytest.approx(0.02**0.5),
             'mean_param_delta_norm': pytest.approx(0.2),
@@ -160,6 +162,19 @@ class TestFeatures:
         assert np.isnan(features['param_delta_norm_std_k1'])
         assert features['init_strategy_random'] == features['qubit_x_random'] == 0
 
+    def test_two_iterations(self):
+        """Enough for a trend, but one parameter change has no spread."""
+        run = _run([-1.0, -1.5], parameter_delta_norm=[None, 0.4], is_new_minimum=[True, True])
+
+        features = compute_horizon_features(run, k=2).iloc[0]
+
+        assert features['energy_slope_first2'] == pytest.approx(-0.5)
+        assert features['param_delta_norm_std_k2'] == features['longest_plateau_first2'] == 0
+        assert [c for c in features.index if c.startswith('energy_delta_k')] == [
+            'energy_delta_k1',
+            'energy_delta_k2',
+        ]
+
     def test_run_shorter_than_the_horizon_is_left_out(self):
         """Its missing values would have to be made up, and would say how short it was."""
         runs = pd.concat([_run([-1.0] * 30, 'long'), _run([-1.0] * 5, 'short')])
@@ -205,6 +220,34 @@ def test_feature_names_are_the_columns_there_are(trajectories):
     )
 
 
+def test_feature_names_stop_at_the_horizon():
+    columns = [f'energy_delta_k{i}' for i in range(1, 8)]
+
+    assert get_horizon_feature_names(2, columns)[0] == columns[:2]
+    assert get_horizon_feature_names(10, columns)[0] == columns[:5]
+
+
+def test_the_linear_model_gets_products_of_the_four_plateau_features():
+    """It cannot find such combinations itself, unlike the tree models."""
+    names = [
+        'energy_slope_first5',
+        'energy_moving_std_5_at_k',
+        'num_qubits',
+        'init_strategy_random',
+    ]
+    frame = pd.DataFrame(np.eye(6), columns=[*names, 'other', 'optimizer'])
+    model = build_logistic_regression_classifier([*names, 'other'], ['optimizer'], k=5, C=0.5)
+
+    given = model.named_steps['prep'].fit(frame).get_feature_names_out()
+
+    products = [f'poly_scaled__{a} {b}' for a, b in itertools.combinations(names, 2)]
+    single = [f'poly_scaled__{name}' for name in names]
+    assert sorted(given) == sorted(
+        [*single, *products, 'num__other', 'cat__optimizer_0.0', 'cat__optimizer_1.0']
+    )
+    assert model.named_steps['model'].C == 0.5
+
+
 @pytest.mark.slow
 class TestFitEvaluate:
     def test_every_model_is_scored_on_every_molecule(self, trajectories):
@@ -216,6 +259,13 @@ class TestFitEvaluate:
             (m, k, x) for m in MODELS for k in (10, 20) for x in molecules
         )
         assert {(r.n_train, r.n_test) for r in results.fold_results} == {(48, 12)}
+
+        # the given settings, and the rarer outcome counts for more
+        converged = trajectories.groupby('experiment_id')['converged'].first()
+        tree = results.fitted_models['xgboost_10'].named_steps['model']
+        assert tree.scale_pos_weight == pytest.approx((converged == 0).sum() / converged.sum())
+        assert tree.n_estimators == 30
+        assert results.fitted_models['random_forest_10'].named_steps['model'].n_estimators == 30
         assert set(results.fitted_models) == {
             f'{m}_{k}' for m in MODELS.values() for k in (10, 20)
         }
@@ -234,6 +284,28 @@ class TestFitEvaluate:
             chance = predictor.predict_proba(runs, horizon_k=5, model=model)
             assert chance.name == 'convergence_probability'
             assert (chance > 0.5).to_dict() == converged.astype(bool).to_dict()
+
+    def test_ten_runs_of_two_molecules_are_enough(self):
+        runs = _falling_or_flat(per_molecule=5)
+        results = ConvergencePredictor(horizons=[5], **SMALL).fit_evaluate(
+            runs[runs['molecule_name'] != 'H2O']
+        )
+
+        assert {r.held_out_molecule for r in results.fold_results} == {'H2', 'LiH'}
+
+    def test_folds_are_tracked_with_the_weight_of_their_training_runs(self, monkeypatch):
+        tracked = []
+        monkeypatch.setattr(
+            ConvergencePredictor, '_track_fold', lambda _self, *args: tracked.append(args)
+        )
+        runs = _falling_or_flat()
+        runs.loc[runs['experiment_id'] == 'H2-1', 'converged'] = 0
+
+        ConvergencePredictor(horizons=[5], use_mlflow=True, **SMALL).fit_evaluate(runs)
+
+        # H2 has 4 failed runs of 6, the others 3 of 6
+        weights = {molecule: weight for _, _, molecule, _, _, _, weight in tracked}
+        assert weights == {'H2': 1.0, 'LiH': 7 / 5, 'H2O': 7 / 5}
 
     @pytest.mark.parametrize(
         ('change', 'reason'),

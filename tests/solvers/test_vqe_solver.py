@@ -220,6 +220,13 @@ class TestInitialParameters:
         np.testing.assert_array_equal(params, np.full(16, 0.8))
 
     @pytest.mark.parametrize('missing', [{'hf_data': H2_LIKE}, {'mapper': JordanWignerMapper()}])
+    def test_hartree_fock_search_needs_the_data(self, make_solver, missing):
+        solver = make_solver(init_strategy='hf', **missing)
+
+        with pytest.raises(ValueError, match='HF data and mapper must be provided'):
+            solver._compute_hf_initial_parameters(solver._build_ansatz(4))
+
+    @pytest.mark.parametrize('missing', [{'hf_data': H2_LIKE}, {'mapper': JordanWignerMapper()}])
     def test_hartree_fock_start_without_the_data_is_random_and_recorded_so(
         self, make_solver, caplog, missing
     ):
@@ -237,22 +244,20 @@ class TestInitialParameters:
         self, make_solver, init_strategy, width
     ):
         """At exactly zero the gradient vanishes, so both strategies move away from it."""
-        starts = [
-            self._start(
-                make_solver(
-                    ansatz_type='ExcitationPreserving',
-                    init_strategy=init_strategy,
-                    hf_data=H2_LIKE,
-                    mapper=JordanWignerMapper(),
-                    seed=seed,
-                )
+        for seed in (None, 0, 5):
+            solver = make_solver(
+                ansatz_type='ExcitationPreserving',
+                init_strategy=init_strategy,
+                hf_data=H2_LIKE,
+                mapper=JordanWignerMapper(),
+                seed=seed,
             )
-            for seed in (None, 0, 5)
-        ]
 
-        for start, seed in zip(starts, (0, 0, 5), strict=True):
-            expected = width * np.random.default_rng(seed).standard_normal(len(start))
+            start = self._start(solver)
+
+            expected = width * np.random.default_rng(seed or 0).standard_normal(len(start))
             np.testing.assert_allclose(start, expected)
+            assert solver.effective_init_strategy == init_strategy
 
 
 def _estimator(energy, std):
@@ -398,6 +403,13 @@ class TestAerPath:
         spread = {float(row.std) for row in result.iteration_list}
         assert (spread == {0.0}) is (shots is None)
 
+    def test_evaluation_limit_ends_the_run(self, make_solver):
+        solver = make_solver(max_evaluations=4)
+
+        result = solver.via_aer(solver.get_backend())
+
+        assert (result.nfev, result.stop_reason) == (4, STOP_REASON_MAX_EVALUATIONS)
+
     def test_exact_estimator_uses_the_configured_simulator(self, make_solver):
         """Without from_backend the estimator silently ignores GPU device, simulation method,
         seed and noise model, so an --exact --gpu run would execute on the CPU."""
@@ -459,8 +471,9 @@ def test_ibm_run_happens_inside_one_session(make_solver):
         patch('quantum_pipeline.solvers.vqe_solver.EstimatorV2') as estimator,
         patch.object(solver, '_run_optimization', side_effect=run) as optimize,
     ):
-        solver.via_ibmq(backend)
+        result = solver.via_ibmq(backend)
 
+    assert result.minimization_time == 0.1
     open_session.assert_called_once_with(backend=backend)
     estimator.assert_called_once_with(mode=session.__enter__.return_value)
     estimator.return_value.options.update.assert_called_once_with(default_shots=512)

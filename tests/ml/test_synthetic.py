@@ -111,6 +111,24 @@ def test_settings_vary_independently(generate, columns, combinations):
     assert runs.groupby(columns).ngroups == combinations
 
 
+def test_share_of_converged_runs():
+    h2 = [default_molecules()[0]]
+
+    runs = energy.generate_synthetic_trajectories(n_runs=400, max_iter=30, molecules=h2, seed=0)
+    assert runs.groupby('experiment_id')['converged'].first().mean() == pytest.approx(
+        0.7, abs=0.06
+    )
+    assert set(runs['ansatz_reps']) == {1, 2, 3}
+
+    frame = convergence.generate_synthetic_trajectories(
+        n_runs=600, min_iter=10, max_iter=10, molecules=h2, seed=0
+    )
+    rate = frame.drop_duplicates('experiment_id').groupby('init_strategy')['converged'].mean()
+    # 0.90 - 4 qubits * 0.04, and 0.65 of that for a random start
+    assert rate['hf'] == pytest.approx(0.74, abs=0.06)
+    assert rate['random'] == pytest.approx(0.48, abs=0.06)
+
+
 def test_even_the_widest_random_run_sometimes_converges():
     """The 0.15 floor applies after the penalty for a random start, not before it."""
     frame = convergence.generate_synthetic_trajectories(n_runs=1500, molecules=[WIDE], seed=0)

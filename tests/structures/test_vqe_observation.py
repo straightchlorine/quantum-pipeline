@@ -163,6 +163,18 @@ class TestGetPerformanceDelta:
             'container_type': 'unknown',
         }
 
+    @pytest.mark.parametrize('swapped', [False, True])
+    def test_metric_in_one_snapshot_only_is_left_out(self, swapped):
+        full = {
+            'system': {'cpu': {'percent': 10}, 'memory': {'used': 1}},
+            'gpu': [{'utilization_gpu': 5}],
+        }
+        snapshots = [full, {'system': {}, 'gpu': []}]
+
+        delta = self._delta(*(reversed(snapshots) if swapped else snapshots))
+
+        assert delta == {'vqe_total_time': 1.8, 'container_type': 'unknown'}
+
     def test_malformed_snapshot_gives_an_error_entry(self):
         delta = self._delta({'system': None}, {'system': {}})
 

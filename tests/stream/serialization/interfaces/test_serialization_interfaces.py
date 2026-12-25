@@ -36,6 +36,17 @@ class TestRoundTrip:
         restored = interface.from_avro_bytes(interface.to_avro_bytes(decorated_result))
 
         np.testing.assert_equal(_fields(restored), _fields(decorated_result))
+        assert isinstance(restored.vqe_result.optimal_parameters, np.ndarray)
+
+    def test_own_version_is_read_without_asking_the_registry(
+        self, interface, registry, decorated_result
+    ):
+        message = interface.to_avro_bytes(decorated_result)
+
+        with patch.object(registry, 'fetch_schema_by_id') as fetch:
+            interface.from_avro_bytes(message)
+
+        fetch.assert_not_called()
 
     @pytest.mark.parametrize('one_gate', [False, True])
     def test_parameters_go_to_the_same_gates(self, interface, decorated_result, one_gate):

@@ -16,6 +16,7 @@ from generate_ml_batch import (  # noqa: E402
     LANE_MOLECULE_FILES,
     LANE_SERVICES,
     TIER_CONFIGS,
+    _phase_sorted_optimizers,
     build_docker_command,
     generate_run_matrix,
 )
@@ -37,6 +38,27 @@ def test_no_two_runs_share_a_key(runs):
 
     assert len(keys) > 1000
     assert len(set(keys)) == len(keys)
+
+
+def test_each_tier_runs_its_molecules_with_the_validated_optimizers_first():
+    for tier, config in TIER_CONFIGS.items():
+        lanes = generate_run_matrix(config, LANE_MOLECULE_FILES)
+
+        molecules = {run['molecule_name'] for lane in lanes.values() for run in lane}
+        assert len(molecules) == (8 if config['molecule_filter'] is None else len(molecules))
+        assert molecules == set(config['molecule_filter'] or molecules), tier
+        for lane in lanes.values():
+            order = list(dict.fromkeys(run['optimizer'] for run in lane))
+            assert set(order) == set(config['optimizers'])
+            assert order[:2] == ['L-BFGS-B', 'COBYLA']
+
+    assert _phase_sorted_optimizers(['Other', 'TNC', 'COBYLA']) == ['COBYLA', 'TNC', 'Other']
+
+
+def test_lane_without_a_molecule_file_is_left_out():
+    lanes = generate_run_matrix(TIER_CONFIGS[1], {**LANE_MOLECULE_FILES, 'gpu1': 'missing.json'})
+
+    assert lanes.keys() == {'gpu2', 'cpu'}
 
 
 def test_index_points_at_the_molecule(runs):

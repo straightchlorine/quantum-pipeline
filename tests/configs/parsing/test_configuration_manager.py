@@ -146,6 +146,14 @@ class TestSaveAndLoad:
 
         assert 'Loaded configurations' in caplog.text
         assert SECRET not in caplog.text
+        assert "'basis': 'cc-pvdz'" in caplog.text  # the rest stays readable
+
+    def test_backend_and_kafka_settings_are_saved_in_one_place(self, saved):
+        """Written twice, a value changed by hand in one place would be ignored without notice."""
+        content = json.loads(saved(*ALL_FLAGS).read_text())
+
+        nested = content['backend_config'].keys() | content['kafka_config'].keys()
+        assert nested & content.keys() == set()
 
     def test_failed_save_is_an_error(self, config, monkeypatch):
         monkeypatch.setattr(json, 'dump', lambda *_a, **_k: (_ for _ in ()).throw(OSError('full')))

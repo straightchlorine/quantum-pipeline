@@ -103,4 +103,8 @@ def test_axes_share_one_scale_around_the_molecule():
     np.testing.assert_allclose(plotter.ax.get_xlim(), [-half, half])
     np.testing.assert_allclose(plotter.ax.get_ylim(), [-half, half])
     np.testing.assert_allclose(plotter.ax.get_zlim(), [mean_z - half, mean_z + half])
-    assert plotter.ax.get_xlabel() == 'X (Å)'
+    np.testing.assert_allclose(np.ptp(plotter.ax.get_box_aspect()), 0)  # equal lengths look equal
+
+    ax = plotter.ax
+    assert (ax.get_xlabel(), ax.get_ylabel(), ax.get_zlabel()) == ('X (Å)', 'Y (Å)', 'Z (Å)')
+    assert ax.get_title() == '3D Molecular Structure'

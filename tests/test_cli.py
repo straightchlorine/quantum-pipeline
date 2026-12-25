@@ -52,9 +52,10 @@ def test_freeze_core_absent_from_config_defaults_false():
 
 
 @pytest.mark.parametrize('max_steps', [None, 500])
-def test_convergence_passes_no_step_limit(max_steps):
+def test_convergence_passes_no_step_limit(max_steps, caplog):
     """VQESolver rejects both limits at once, so an explicit cap must be dropped, not passed."""
     call = _run(convergence=True, max_steps=max_steps, threshold=1e-4)
+    assert ('--max-steps 500 ignored' in caplog.text) is (max_steps is not None)
     assert call['max_steps'] is None
     assert call['convergence_threshold'] == 1e-4
 
@@ -71,6 +72,7 @@ def test_unflagged_run_gets_both_defaults():
     assert call['max_steps'] == DEFAULTS['max_steps'] == 300
     assert call['max_evaluations'] == DEFAULTS['max_evaluations']
     assert 'max_iterations' not in call
+    assert call['no_analytic'] is False
 
 
 def test_max_iterations_alias_becomes_max_steps_with_a_warning():

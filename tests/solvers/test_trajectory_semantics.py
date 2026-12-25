@@ -424,6 +424,7 @@ class TestStepCallbacks:
         assert result.stop_reason == STOP_REASON_CALLBACK_STOP
         assert result.success is False
         assert result.budget_hit is False
+        assert result.optimizer_message  # this optimiser returned, so its own words are kept
         assert len(callback.seen) == 3
 
     def test_stop_iteration_at_the_step_cap_is_still_not_a_budget_hit(self, h2_cell) -> None:

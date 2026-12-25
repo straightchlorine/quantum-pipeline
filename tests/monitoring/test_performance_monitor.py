@@ -78,6 +78,13 @@ class TestSettings:
         ('MONITORING_EXPORT_FORMAT', 'json,prometheus'),
     )
 
+    def test_folder_is_created_once_and_used_again(self, make_monitor, tmp_path):
+        folder = tmp_path / 'gen' / 'metrics'
+        for _ in range(2):
+            make_monitor(metrics_dir=folder)
+
+        assert folder.is_dir()
+
     def test_off_by_default_and_then_nothing_is_created(self, tmp_path):
         monitor = PerformanceMonitor(metrics_dir=tmp_path / 'metrics')
 
@@ -282,8 +289,8 @@ class TestVQEText:
                 'vqe_time': 32.0,
                 'total_time': 40.0,
                 'iterations_count': 160,
-                'hamiltonian_time': 6.0,
-                'mapping_time': 0.0,
+                'hamiltonian_time': 5.0,
+                'mapping_time': 1.0,
             }
         ) == {
             'iterations_per_second': 5.0,
@@ -491,7 +498,22 @@ class TestThread:
 
     def test_disabled_monitor_starts_no_thread(self, make_monitor):
         with make_monitor(enabled=False) as monitor:
+            monitor.start_monitoring()
             assert monitor.monitoring_thread is None
+
+    def test_stopping_without_a_thread_does_nothing(self, make_monitor):
+        make_monitor().stop_monitoring()
+
+    def test_waits_for_a_slow_snapshot(self, make_monitor):
+        """Cut off after the interval, it could still write its file while the process exits."""
+        monitor = make_monitor(collection_interval=5)
+
+        with patch('quantum_pipeline.monitoring.performance_monitor.threading.Thread') as thread:
+            monitor.start_monitoring()
+            monitor.stop_monitoring()
+
+        assert thread.return_value.join.call_args.kwargs['timeout'] > 5
+        assert thread.call_args.kwargs['daemon'] is False
 
 
 class TestGlobalMonitor:

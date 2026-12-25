@@ -71,6 +71,8 @@ def test_append_merges_schema_through_the_v2_writer(monkeypatch):
     merge.assert_called_once_with('mergeSchema', 'true')
     merge.return_value.option.assert_called_once_with('check-ordering', 'false')
     merge.return_value.option.return_value.append.assert_called_once_with()
+    statements = ' '.join(call.args[0] for call in spark.sql.call_args_list)
+    assert 'CREATE TAG v_incr_ab AS OF VERSION 7' in statements
 
 
 def test_created_table_accepts_any_schema():
@@ -93,10 +95,22 @@ def test_created_table_is_tagged_with_the_creating_snapshot():
     frame = MagicMock()
     frame.isEmpty.return_value = False
     frame.count.return_value = 5
+    writer = frame.write.format.return_value.option.return_value.partitionBy.return_value
 
-    tag, count = qip.process_incremental_data(spark, frame, 'molecules', ['experiment_id'], 'a-b')
+    tag, count = qip.process_incremental_data(
+        spark, frame, 'molecules', ['experiment_id'], 'a-b', ['processing_date'], 'a comment'
+    )
 
     assert (tag, count) == ('v_ab', 5)
+    frame.write.format.assert_called_once_with('iceberg')
+    frame.write.format.return_value.option.return_value.partitionBy.assert_called_once_with(
+        'processing_date'
+    )
+    writer.option.assert_called_once_with('comment', 'a comment')
+    writer.option.return_value.mode.assert_called_once_with('overwrite')
+    writer.option.return_value.mode.return_value.saveAsTable.assert_called_once_with(
+        f'{qip.CATALOG_FQN}.molecules'
+    )
     statements = ' '.join(call.args[0] for call in spark.sql.call_args_list)
     assert 'CREATE TAG v_ab AS OF VERSION 7' in statements
 

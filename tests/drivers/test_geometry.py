@@ -55,6 +55,12 @@ def test_bond_angle_is_preserved():
     )
 
 
+def test_atoms_move_away_from_the_centre_of_mass():
+    # distances alone would not notice a mirrored molecule
+    h2 = MoleculeInfo(symbols=['H', 'H'], coords=[(0, 0, 0), (0, 0, 0.7)], masses=[1.0, 1.0])
+    assert np.allclose(scale_geometry(h2, 1.5).coords, [(0, 0, -0.175), (0, 0, 0.875)])
+
+
 def test_center_of_mass_is_invariant():
     assert np.allclose(center_of_mass(scale_geometry(H2O, 1.5)), center_of_mass(H2O), atol=1e-12)
 

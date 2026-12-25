@@ -67,4 +67,5 @@ def test_labels_say_electronic(figure):
 
     (ax,) = figure().axes
     assert ax.get_ylabel() == 'Electronic energy (Ha)'
-    assert ax.get_legend_handles_labels()[1] == ['Electronic energy']
+    assert ax.get_xlabel() == 'Iteration'
+    assert [text.get_text() for text in ax.get_legend().get_texts()] == ['Electronic energy']

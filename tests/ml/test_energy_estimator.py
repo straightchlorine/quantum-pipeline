@@ -88,7 +88,7 @@ class TestFeatures:
 
     def test_run_that_never_improves(self):
         """Its first step is the best one, as in the Spark column of the same name."""
-        features = extract_features_at_fraction(_run([-1.0, -0.9, -0.8]), 1.0).iloc[0]
+        features = extract_features_at_fraction(_run([-1.0, -1.0, -0.8]), 1.0).iloc[0]
 
         assert features['steps_since_improvement'] == 2
         assert features['energy_improvement_rate'] == 0
@@ -109,8 +109,26 @@ class TestFeatures:
             'final_energy': None,
         }
 
+    def test_two_steps(self):
+        run = _run([-1.0, -1.5], energy_delta=[None, -0.5], cumulative_min_energy=[-1.0, -1.5])
+
+        features = extract_features_at_fraction(run, 1.0).iloc[0]
+
+        assert features['cumulative_min_energy'] == -1.5
+        assert features['energy_slope'] == pytest.approx(-0.5)
+        assert (features['energy_delta_mean'], features['energy_delta_std']) == (-0.5, 0)
+        assert features['energy_moving_std'] == 0.25
+
+    def test_window_of_a_longer_run_is_its_last_five_steps(self):
+        features = extract_features_at_fraction(self.KNOWN, 1.0).iloc[0]
+
+        assert features['energy_moving_std'] == pytest.approx(np.std(self.KNOWN['energy'][-5:]))
+
+    def test_smallest_fraction_is_one_step(self):
+        assert extract_features_at_fraction(self.KNOWN, 0.01)['num_steps_observed'].iloc[0] == 1
+
     def test_target_falls_back_to_the_lowest_energy_so_far(self):
-        run = _run([-1.0, -1.5, -1.4, -9.0], minimum_energy=[-1.0, -1.5, -1.5, -9.0])
+        run = _run([-1.0, -1.2, -1.5, -9.0], minimum_energy=[-1.0, -1.2, -1.5, -9.0])
 
         assert extract_features_at_fraction(run, 0.75)['final_energy'].iloc[0] == -1.5
 
@@ -137,6 +155,7 @@ class TestFitEvaluate:
             'xgboost_0.5',
             'xgboost_1.0',
         }
+        assert results.fitted_models['xgboost_0.5'].named_steps['model'].n_estimators == 30
         for result in results.results:
             assert set(result.per_molecule) == set(trajectories['molecule_name'])
             assert (result.n_train, result.n_test) == (48, 60)
@@ -182,6 +201,14 @@ class TestFitEvaluate:
         assert (results.results, results.fitted_models) == ([], {})
         assert len(caplog.messages) == 1
         assert reason in caplog.text
+
+    def test_ten_runs_of_two_molecules_are_enough(self, trajectories):
+        number = trajectories['experiment_id'].str[-4:].astype(int)
+        runs = trajectories[trajectories['molecule_name'].isin(['H2', 'LiH']) & (number < 5)]
+
+        results = EnergyEstimator(completion_fracs=[0.5], **SMALL).fit_evaluate(runs)
+
+        assert {r.n_test for r in results.results} == {10}
 
     def test_fractions_are_a_copy_of_the_defaults(self):
         estimator = EnergyEstimator()
@@ -252,6 +279,20 @@ class TestTracking:
             'xgboost_mae': 0.1,
             'xgboost_r2': 0.9,
         }
+
+    @pytest.mark.slow
+    def test_only_a_tracked_run_is_logged(self, trajectories, monkeypatch):
+        tracked = []
+        monkeypatch.setattr(
+            EnergyEstimator, '_track_fraction', lambda _self, fraction, _: tracked.append(fraction)
+        )
+
+        for use_mlflow in (False, True):
+            EnergyEstimator(completion_fracs=[0.5], use_mlflow=use_mlflow, **SMALL).fit_evaluate(
+                trajectories
+            )
+
+        assert tracked == [0.5]
 
     def test_a_dead_server_does_not_stop_the_training(self, monkeypatch, caplog):
         monkeypatch.setattr('quantum_pipeline.ml.tracking.tracker', None)

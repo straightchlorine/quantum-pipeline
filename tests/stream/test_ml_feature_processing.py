@@ -125,6 +125,9 @@ def test_golden_window_features(golden):
     ):
         assert first[name] is None, name
 
+    # distance above the best energy so far, relative to its size
+    assert [r['normalized_energy'] for r in a] == pytest.approx([0, 0, 0, 0.2, 0, 0])
+
     # rolling std is the sample std (ddof=1) of the trailing window, current row included
     w = mlf.ML_ROLLING_WINDOW
     for i in range(1, len(ENERGY_A)):
@@ -208,6 +211,17 @@ def test_run_summary_on_golden_frame(spark, golden):
     assert b['first_10_mean_energy'] == pytest.approx(-0.5)
 
 
+def test_first_and_last_ten_steps_of_a_longer_run(spark):
+    energies = [-0.1 * i for i in range(1, 13)]
+    rows = _iter_rows('a', energies, energies, [None] + [-0.1] * 11, [None] + [0.1] * 11)
+    df = mlf.build_iteration_features(_sources(spark, iter_rows=rows), _ids(spark, ('a',)), TODAY)
+
+    summary = mlf.build_run_summary(df, TODAY).first()
+
+    assert summary['first_10_mean_energy'] == pytest.approx(-0.55)
+    assert summary['last_10_mean_energy'] == pytest.approx(-0.75)
+
+
 def test_duplicated_vqe_results_row_raises_fan_out(spark):
     vqe_rows = [
         ('a', 'L-BFGS-B', 2, 42, 1024, 4, 6, -1.8, True),
@@ -274,44 +288,63 @@ def test_the_models_find_their_columns(golden):
     assert energy['energy_delta_mean'] == -0.25
 
 
+def test_energy_relative_to_zero_is_zero(spark):
+    rows = _iter_rows('a', [0.0, 0.5], [0.0, 0.0], [None, 0.5], [None, 0.1])
+    df = mlf.build_iteration_features(_sources(spark, iter_rows=rows), _ids(spark, ('a',)), TODAY)
+
+    assert [r['normalized_energy'] for r in _rows(df, 'a')] == [0, 0]
+
+
 class _KeepOpen:
-    """Delegates to the shared session but ignores `stop()`, which `main` always calls."""
+    """Delegates to the shared session but only counts `stop()`, which `main` always calls."""
 
     def __init__(self, session):
         self._session = session
+        self.stops = 0
 
     def __getattr__(self, name):
         return getattr(self._session, name)
 
     def stop(self):
-        pass
+        self.stops += 1
 
 
-def test_main_gates_each_table_on_its_own_ids(spark, monkeypatch):
-    """Run 'a' is only missing from the summary, run 'b' only from the iteration table."""
+@pytest.mark.parametrize(
+    ('new_rows', 'new_summaries', 'expected'),
+    [
+        # 'a' has 6 steps but one summary row; 'b' has 1 step. No id is written to a table twice.
+        (['b'], ['a'], [('ml_iteration_features', ['b'], 1), ('ml_run_summary', ['a'], 1)]),
+        ([], ['a'], [('ml_run_summary', ['a'], 1)]),
+        ([], [], []),
+    ],
+)
+def test_main_gates_each_table_on_its_own_ids(
+    spark, monkeypatch, new_rows, new_summaries, expected
+):
     sources = _sources(spark)
+    session = _KeepOpen(spark)
     events, writes = [], []
 
     def fake_new_ids(_spark, _source_ids, target_table):
         events.append('ids')
-        return ['b'] if target_table.endswith('ml_iteration_features') else ['a']
+        return new_rows if target_table.endswith('ml_iteration_features') else new_summaries
 
     def fake_write(_spark, df, table_name, _partition_columns):
         events.append('write')
         ids = sorted({r['experiment_id'] for r in df.select('experiment_id').collect()})
         writes.append((table_name, ids, df.count()))
 
-    monkeypatch.setattr(mlf, 'create_spark_session', lambda _name: _KeepOpen(spark))
+    monkeypatch.setattr(mlf, 'create_spark_session', lambda _name: session)
     monkeypatch.setattr(mlf, 'load_source_tables', lambda _spark: sources)
     monkeypatch.setattr(mlf, 'get_new_experiment_ids', fake_new_ids)
     monkeypatch.setattr(mlf, 'write_incremental', fake_write)
 
     mlf.main()
 
-    # 'a' has 6 steps but one summary row; 'b' has 1 step. No id is written to a table twice.
-    assert writes == [('ml_iteration_features', ['b'], 1), ('ml_run_summary', ['a'], 1)]
+    assert writes == expected
     # both id lists are collected before the first write
-    assert events == ['ids', 'ids', 'write', 'write']
+    assert events == ['ids', 'ids'] + ['write'] * len(expected)
+    assert session.stops == 1
 
 
 @pytest.mark.parametrize('column', ['absent', 'null', 'set'])

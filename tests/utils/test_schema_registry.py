@@ -166,6 +166,14 @@ class TestPublishSchema:
         assert registry.publish_schema('test') is False
         post.assert_not_called()
 
+    @pytest.mark.parametrize('answer', [_response(422), requests.ConnectionError()])
+    def test_refusal_is_reported(self, registry, get, post, answer):
+        registry.cache['test'] = SchemaRecord(id=None, schema=SCHEMA_JSON)
+        get.return_value = _response()
+        post.side_effect = [answer]
+
+        assert registry.publish_schema('test') is False
+
     def test_success_is_reported(self, registry, get, post):
         registry.cache['test'] = SchemaRecord(id=None, schema=SCHEMA_JSON)
         get.return_value = _response()

@@ -84,3 +84,4 @@ class TestScores:
 
     def test_regressor_with_one_value_has_no_r2(self):
         assert np.isnan(compute_metrics(np.array([1.0]), np.array([2.0]))['r2'])
+        assert compute_metrics(np.array([1.0, 2.0]), np.array([1.0, 2.0]))['r2'] == 1

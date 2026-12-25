@@ -22,6 +22,7 @@ from quantum_incremental_processing import (  # noqa: E402
     add_metadata_columns,
     get_table_configs,
     identify_new_records,
+    list_available_topics,
     read_experiments_by_topic,
     transform_quantum_data,
 )
@@ -336,6 +337,12 @@ class TestExperimentId:
         assert len(set(ids)) == len(changes)
         assert all(re.fullmatch('[0-9a-f]{64}', experiment_id) for experiment_id in ids)
 
+    def test_it_stays_the_same_from_release_to_release(self, spark):
+        """With another id every old run would count as new and be stored a second time."""
+        assert _ids(_frame(spark, _record())) == [
+            'd27a5052d0c3ba52ba832c7b31b13be041ef1053c97fb2287cbf12ddc657e852'
+        ]
+
     def test_results_and_the_place_in_the_file_are_not(self, spark):
         rerun = _record(
             result={'minimum': -0.5, 'nfev': 99},
@@ -428,6 +435,13 @@ class TestKeys:
         monkeypatch.setattr(spark, 'sql', lambda _query: transformed[name].select(*keys))
 
         assert identify_new_records(spark, rerun, name, keys).isEmpty()
+
+
+def test_topics_are_the_folders_in_the_bucket(spark, tmp_path):
+    (tmp_path / 'experiment.vqe').mkdir()
+    (tmp_path / 'notes.txt').write_text('')
+
+    assert list_available_topics(spark, f'file://{tmp_path}/') == ['experiment.vqe']
 
 
 class TestIdentifyNewRecords:
