@@ -92,7 +92,7 @@ def temp_metrics_dir() -> Path:
 
 class PdfPage(NamedTuple):
     text: str  # the drawn strings in drawing order, parentheses still escaped
-    images: int
+    images: list[tuple[float, ...]]  # x, y, width and height of each, from the lower left
 
 
 @pytest.fixture
@@ -107,7 +107,12 @@ def pdf_pages(monkeypatch):
         return [
             PdfPage(
                 text=b' '.join(re.findall(rb'\((.*?)(?<!\\)\) Tj', page)).decode('latin-1'),
-                images=page.count(b' Do'),
+                images=[
+                    tuple(float(n) for n in (x, y, width, height))
+                    for width, height, x, y in re.findall(
+                        rb'([\d.]+) 0 0 ([\d.]+) (-?[\d.]+) (-?[\d.]+) cm\s+/\S+ Do', page
+                    )
+                ],
             )
             for page in pages
         ]

@@ -1,4 +1,3 @@
-from reportlab.lib.pagesizes import A4, letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import Paragraph, Spacer, Table
@@ -81,7 +80,7 @@ class PDFRenderer:
         Returns:
             float: Updated vertical position.
         """
-        element.wrapOn(canvas_obj, (A4[0] - self.config.margin), y_position)
+        element.wrapOn(canvas_obj, self.config.page_size[0] - 2 * self.config.margin, y_position)
 
         element.drawOn(canvas_obj, self.config.margin, y_position - element.height)
         return y_position - element.height
@@ -106,7 +105,7 @@ class PDFRenderer:
             canvas_obj.showPage()
             y_position = max_height - self.config.margin
 
-        table_x = (letter[0] - table_width) / 2
+        table_x = (self.config.page_size[0] - table_width) / 2
         table.drawOn(canvas_obj, table_x, y_position - table_height)
         return y_position - table_height - 20
 
@@ -123,12 +122,11 @@ class PDFRenderer:
         Returns:
             float: Updated vertical position.
         """
-        if y_position < self.config.image_height + self.config.margin:
+        if y_position - size[1] < self.config.margin:
             canvas_obj.showPage()
             y_position = max_height - self.config.margin
 
-        page_width = A4[0]
-        x_position = (page_width - size[0]) / 2
+        x_position = (self.config.page_size[0] - size[0]) / 2
 
         canvas_obj.drawImage(
             plot_path,

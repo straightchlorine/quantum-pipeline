@@ -77,6 +77,14 @@ class TestContent:
         ]
         assert isinstance(spacer, Spacer)
 
+    def test_table_has_the_configured_look(self):
+        report = ReportGenerator()
+
+        report.add_metrics({'a': 1})
+
+        header, value = (row[0] for row in report.content_builder.get_content()[0]._cellStyles)
+        assert (header.fontname, value.fontname) == ('Helvetica-Bold', 'Helvetica')
+
     def test_table_takes_custom_widths(self):
         report = ReportGenerator()
 
@@ -151,20 +159,50 @@ class TestPDF:
         report.generate_report()
 
         drawn = pdf_pages(gen_dir / 'plots.pdf')
-        assert [page.images for page in drawn] == [1] * pages
+        assert [len(page.images) for page in drawn] == [1] * pages
+
+    def test_plots_are_centred_between_the_edges_and_below_each_other(
+        self, gen_dir, pdf_pages, plot
+    ):
+        config = ReportConfiguration()
+        sizes = [config.op_coeff_size, config.complex_op_coeff_size, config.convergence_size]
+        report = ReportGenerator(report_name='plots.pdf')
+        for size in sizes:
+            report.content_builder.append_plot_path(plot, size)
+
+        report.generate_report()
+
+        # Letter is 612 x 792; the third one no longer fits above the margin of 50
+        first, second = pdf_pages(gen_dir / 'plots.pdf')
+        assert first.images == [(98.5, 498, 415, 244), (96, 188, 420, 300)]
+        assert second.images == [(6, 382, 600, 360)]
 
     def test_table_that_does_not_fit_starts_a_page(self, gen_dir, pdf_pages, plot):
         """The metrics table used to run off the page below the molecule plot."""
         report = ReportGenerator(report_name='table.pdf')
         report.content_builder.append_plot_path(plot, (500, 400))
         report.add_metrics({f'metric {i}': i for i in range(20)})
+        report.content_builder.append_plot_path(plot, (100, 100))
+        table_height = report.content_builder.get_content()[1].wrap(0, 0)[1]
 
         report.generate_report()
 
         first, second = pdf_pages(gen_dir / 'table.pdf')
-        assert (first.images, first.text) == (1, '')
+        assert (len(first.images), first.text) == (1, '')
         assert second.text.startswith('Metric Value metric 0 0')
         assert second.text.endswith('metric 19 19')
+        # the table starts at the top margin; 40 points of space follow it
+        ((_, bottom, _, _),) = second.images
+        assert bottom == pytest.approx(792 - 50 - table_height - 40 - 100, abs=0.01)
+
+    def test_new_page_starts_at_the_top_margin(self, gen_dir, pdf_pages, plot):
+        report = ReportGenerator(report_name='new.pdf')
+        report.new_page()
+        report.content_builder.append_plot_path(plot, (100, 100))
+
+        report.generate_report()
+
+        assert pdf_pages(gen_dir / 'new.pdf')[1].images == [(256, 792 - 50 - 100, 100, 100)]
 
     def test_long_values_stay_inside_the_table(self):
         message = ' '.join(['CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH'] * 3)

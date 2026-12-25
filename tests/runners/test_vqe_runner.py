@@ -251,18 +251,23 @@ class TestRun:
 
         assert runner.computed == []
 
-    def test_molecule_index_runs_one_and_keeps_its_position_as_id(self, molecule_file):
+    @pytest.mark.parametrize(
+        ('index', 'atoms', 'name'), [(0, ['H', 'H'], 'H2'), (1, ['O', 'H', 'H'], 'H2O')]
+    )
+    def test_molecule_index_runs_one_and_keeps_its_position_as_id(
+        self, molecule_file, index, atoms, name
+    ):
         """The id is recorded, streamed and read back by the tables. Slicing the list used to
         make every such run report id 0."""
-        runner = VQERunner(molecule_file(H2, WATER), molecule_index=1)
+        runner = VQERunner(molecule_file(H2, WATER), molecule_index=index)
         runner.performance_monitor = MagicMock()
 
         self._run(runner, _output())
 
-        assert runner.computed == [['O', 'H', 'H']]
-        assert [r.molecule_id for r in runner.run_results] == [1]
+        assert runner.computed == [atoms]
+        assert [r.molecule_id for r in runner.run_results] == [index]
         (metrics,), _ = runner.performance_monitor.export_vqe_metrics_immediate.call_args
-        assert (metrics['molecule_id'], metrics['molecule_symbols']) == (1, 'H2O')
+        assert (metrics['molecule_id'], metrics['molecule_symbols']) == (index, name)
 
     @pytest.mark.parametrize(
         ('molecules', 'index', 'valid'),
@@ -652,4 +657,4 @@ def test_report_of_a_real_run(molecule_file, tmp_path, monkeypatch, pdf_pages):
     )
     assert convergence.text.startswith('Energy convergence of the algorithm')
     assert 'Ansatz circuit for the molecule was generated' in convergence.text
-    assert [page.images for page in (structure, table, operators, convergence)] == [1, 0, 2, 1]
+    assert [len(p.images) for p in (structure, table, operators, convergence)] == [1, 0, 2, 1]

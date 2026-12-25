@@ -46,7 +46,8 @@ without it stay as they were.
   run.
 - The debug log of `--load` no longer shows the Kafka password.
 - The PDF report starts a new page for a table that does not fit, wraps long values, and shows the
-  right picture when two molecules have the same atoms.
+  right picture when two molecules have the same atoms. Pictures are centred on the page; the
+  convergence plot ran over the left edge.
 - `EnergyEstimator` counts `steps_since_improvement` as the Spark table does, and
   `completion_fracs=[]` no longer means the default fractions.
 
