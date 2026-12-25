@@ -814,24 +814,26 @@ def update_metadata_table(spark, batch, results, source_info):
 
 def get_table_configs():
     """Returns the configuration for each table."""
+    # molecule_id is no part of a key: it is the position in the molecule file, so the same
+    # experiment run from another file would count as new
     return {
         'molecules': {
-            'key_columns': ['experiment_id', 'molecule_id'],
+            'key_columns': ['experiment_id'],
             'partition_columns': ['processing_date'],
             'comment': 'Molecule information for quantum simulations',
         },
         'ansatz_info': {
-            'key_columns': ['experiment_id', 'molecule_id'],
+            'key_columns': ['experiment_id'],
             'partition_columns': ['processing_date', 'basis_set'],
             'comment': 'Ansatz configurations for quantum simulations',
         },
         'performance_metrics': {
-            'key_columns': ['experiment_id', 'molecule_id', 'basis_set'],
+            'key_columns': ['experiment_id'],
             'partition_columns': ['processing_date', 'basis_set'],
             'comment': 'Performance metrics for quantum simulations',
         },
         'vqe_results': {
-            'key_columns': ['experiment_id', 'molecule_id', 'basis_set'],
+            'key_columns': ['experiment_id'],
             'partition_columns': ['processing_date', 'basis_set', 'backend'],
             'comment': 'VQE optimization results for quantum simulations',
         },

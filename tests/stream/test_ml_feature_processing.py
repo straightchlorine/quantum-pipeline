@@ -1,15 +1,9 @@
-"""Tests for quantum_ml_feature_processing.py - window features, summary and guards.
+"""The Spark job that turns the feature tables into the two ML tables.
 
-Only the pure DataFrame functions are exercised, on hand-built in-memory frames for the 5
-source tables (no Iceberg locally). Covers:
-- golden values of the window features on a 6-step run and a 1-step run
-- no look-ahead: row k of a truncated run equals row k of the full run (run-level labels excepted)
-- build_run_summary aggregates
-- validation: fan-out / uniqueness guards raise, NULL guard drops rows and logs experiment_ids
+The source tables are small frames in memory, as there is no Iceberg here.
 """
 
 import logging
-import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -24,36 +18,6 @@ sys.path.insert(0, str(_AIRFLOW))
 sys.path.insert(0, str(_AIRFLOW / 'scripts'))
 
 import quantum_ml_feature_processing as mlf  # noqa: E402
-
-
-def _java_17_available() -> bool:
-    """Return True if Java 17+ is available (required by the installed PySpark)."""
-    import shutil
-    import subprocess
-
-    java = shutil.which('java')
-    if java is None:
-        return False
-    try:
-        result = subprocess.run(  # noqa: S603
-            [java, '-version'],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        output = result.stderr + result.stdout
-        for major in range(17, 30):
-            if f'version "{major}.' in output or f'version "{major}"' in output:
-                return True
-        return False
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(
-    not _java_17_available(),
-    reason='Spark unavailable in this environment (requires Java 17+)',
-)
 
 # Columns that describe the whole run and are repeated on every iteration row.
 RUN_LEVEL_LABELS = {
@@ -80,23 +44,6 @@ ITER_DDL = (
     'experiment_id string, iteration_step int, iteration_energy double, energy_std_dev double, '
     'energy_delta double, parameter_delta_norm double, cumulative_min_energy double'
 )
-
-
-@pytest.fixture(scope='session')
-def spark():
-    """Session-scoped local[1] SparkSession."""
-    from pyspark.sql import SparkSession
-
-    os.environ.setdefault('PYSPARK_PYTHON', sys.executable)
-    session = (
-        SparkSession.builder.master('local[1]')
-        .appName('test_ml_feature_processing')
-        .config('spark.sql.shuffle.partitions', '2')
-        .config('spark.ui.enabled', 'false')
-        .getOrCreate()
-    )
-    yield session
-    session.stop()
 
 
 def _iter_rows(exp_id, energies, cummin, deltas, params):
@@ -301,6 +248,30 @@ def test_missing_performance_row_is_dropped_and_logged(spark, caplog):
     assert len(warnings) == 1
     assert 'b' in warnings[0].split('experiment_id(s):')[1]
     assert 'vqe_time' in warnings[0]
+
+
+def test_the_models_find_their_columns(golden):
+    """They fill a column that is missing with a default, so a renamed one would go unnoticed."""
+    pd = pytest.importorskip('pandas')
+    from quantum_pipeline.ml.convergence.features import compute_horizon_features
+    from quantum_pipeline.ml.energy.features import extract_features_at_fraction
+
+    table = pd.DataFrame(_rows(golden[1], 'a'))
+
+    convergence = compute_horizon_features(table, k=5).iloc[0]
+    assert convergence['steps_since_improvement_at_k5'] == 0
+    assert convergence['longest_plateau_first5'] == 2
+    assert convergence['energy_moving_std_5_at_k'] == pytest.approx(np.std(ENERGY_A[:5], ddof=1))
+    assert convergence['energy_delta_k5'] == -0.6
+    assert convergence['param_delta_norm_mean_k5'] == pytest.approx(np.mean(PARAM_A[1:5]))
+    assert (convergence['init_strategy_random'], convergence['num_qubits']) == (1, 4)
+    assert (convergence['optimizer'], convergence['basis_set']) == ('L-BFGS-B', 'sto3g')
+    assert (convergence['molecule_name'], convergence['converged']) == ('H2', 1)
+
+    energy = extract_features_at_fraction(table, 0.5).iloc[0]
+    assert (energy['final_energy'], energy['cumulative_min_energy']) == (-1.8, -1.5)
+    assert (energy['num_qubits'], energy['ansatz_reps']) == (4, 2)
+    assert energy['energy_delta_mean'] == -0.25
 
 
 class _KeepOpen:
