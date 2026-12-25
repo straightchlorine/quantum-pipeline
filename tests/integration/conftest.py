@@ -1,8 +1,4 @@
-"""Shared testcontainers fixtures for integration tests.
-
-Provides session-scoped Kafka and Schema Registry containers
-that can be reused across all integration test modules.
-"""
+"""Kafka and Schema Registry in containers, one of each for the whole session."""
 
 import uuid
 

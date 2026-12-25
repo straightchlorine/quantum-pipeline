@@ -1,5 +1,6 @@
 import io
 import json
+import re
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from typing import Any, Generic, TypeVar, cast
@@ -8,6 +9,7 @@ import avro.schema
 import numpy as np
 from avro.io import BinaryDecoder, BinaryEncoder, DatumReader, DatumWriter
 from numpy import float32, float64, int32, int64, ndarray
+from qiskit.circuit import QuantumCircuit
 from qiskit.qasm3 import dumps, loads
 from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from qiskit_nature.units import DistanceUnit
@@ -260,6 +262,15 @@ class VQEInitialDataInterface(AvroInterfaceBase[VQEInitialData]):
             dtype=object,  # otherwise numpy coerces the (label, complex) tuples to strings
         )
 
+    def _load_ansatz(self, qasm: str) -> QuantumCircuit:
+        """Load the circuit so that its parameters keep their order.
+
+        QASM turns θ[10] into _θ_10_, which sorts before _θ_2_. The circuit and the importer
+        (qiskit_qasm3_import 0.6, for a gate's arguments) both go by the sorted names, so
+        `optimal_parameters` would reach the wrong gates. With leading zeros the order holds.
+        """
+        return loads(re.sub(r'(?<=_θ_)\d+(?=_)', lambda index: index[0].zfill(6), qasm))
+
     def serialize(self, obj: VQEInitialData) -> dict[str, Any]:
         return {
             'backend': obj.backend,
@@ -286,7 +297,7 @@ class VQEInitialDataInterface(AvroInterfaceBase[VQEInitialData]):
             num_parameters=data['num_parameters'],
             initial_parameters=self._convert_to_numpy(data['initial_parameters']),
             optimizer=data['optimizer'],
-            ansatz=loads(data['ansatz']),
+            ansatz=self._load_ansatz(data['ansatz']),
             ansatz_reps=data['ansatz_reps'],
             noise_backend=data['noise_backend'],
             default_shots=data['default_shots'],

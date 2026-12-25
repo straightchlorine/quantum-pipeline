@@ -1,447 +1,97 @@
-"""End-to-end Kafka pipeline integration tests.
-
-Proves the full streaming pipeline works: build realistic VQE results,
-serialize to Avro via the real Schema Registry, produce to a real Kafka
-broker, consume, deserialize, and verify round-trip fidelity.
-"""
+"""Results sent through a real Kafka broker and Schema Registry, and read by another client."""
 
 import json
+from contextlib import closing
+from dataclasses import replace
+from itertools import islice
+from pathlib import Path
+from unittest.mock import patch
 
-import numpy as np
 import pytest
 import requests
+from kafka import KafkaConsumer
 
-docker = pytest.importorskip('docker', reason='Docker SDK not available')
-tc_kafka = pytest.importorskip(
-    'testcontainers.kafka', reason='testcontainers[kafka] not installed'
-)
+from quantum_pipeline.stream.kafka_interface import VQEKafkaProducer
+from quantum_pipeline.stream.serialization.interfaces.vqe import VQEDecoratedResultInterface
+from quantum_pipeline.utils.schema_registry import SchemaRegistry
 
-from kafka import KafkaConsumer  # noqa: E402
+pytestmark = [pytest.mark.integration, pytest.mark.timeout(600)]  # the first run pulls the images
 
-from quantum_pipeline.stream.kafka_interface import VQEKafkaProducer  # noqa: E402
-from quantum_pipeline.structures.vqe_observation import (  # noqa: E402
-    VQEDecoratedResult,
-    VQEInitialData,
-    VQEProcess,
-    VQEResult,
-)
+OLD_SCHEMA = (Path(__file__).parents[1] / 'data' / 'message_schema_1.4.4.json').read_text()
 
 
-def _make_consumer(bootstrap_servers, topic, **kwargs):
-    """Create a KafkaConsumer with sensible test defaults."""
-    return KafkaConsumer(
-        topic,
-        bootstrap_servers=bootstrap_servers,
-        auto_offset_reset='earliest',
-        consumer_timeout_ms=10_000,
-        **kwargs,
+@pytest.fixture
+def new_client(schema_registry_url):
+    """Makes a registry client that has nothing cached, like one in another process."""
+
+    def make():
+        client = SchemaRegistry()
+        client.url = schema_registry_url
+        return client
+
+    return make
+
+
+@pytest.fixture
+def producer(producer_config, new_client):
+    with (
+        patch('quantum_pipeline.stream.kafka_interface.SchemaRegistry', side_effect=new_client),
+        VQEKafkaProducer(producer_config) as producer,
+    ):
+        yield producer
+
+
+def _register(url, subject, schema):
+    response = requests.post(
+        f'{url}/subjects/{subject}/versions', json={'schema': schema}, timeout=10
     )
+    response.raise_for_status()
+    return response.json()['id']
 
 
-def _build_decorated_result(
-    molecule_symbols=None,
-    basis_set='sto-3g',
-    molecule_id=0,
-    num_iterations=1,
-    performance_start=None,
-    performance_end=None,
+def test_results_arrive_in_order_and_complete(
+    producer, producer_config, new_client, decorated_result
 ):
-    """Build a realistic VQEDecoratedResult for E2E tests."""
-    from qiskit.circuit import QuantumCircuit
-    from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
-    from qiskit_nature.units import DistanceUnit
+    sent = [decorated_result, replace(decorated_result, molecule_id=4, basis_set='cc-pvdz')]
+    for result in sent:
+        producer.send_result(result)
 
-    if molecule_symbols is None:
-        molecule_symbols = ['H', 'H']
-
-    qc = QuantumCircuit(2)
-    qc.h(0)
-    qc.cx(0, 1)
-
-    initial_data = VQEInitialData(
-        backend='aer_simulator',
-        num_qubits=2,
-        hamiltonian=np.array(
-            [('ZZ', complex(0.5, 0.0)), ('XI', complex(-0.3, 0.1))],
-            dtype=object,
-        ),
-        num_parameters=4,
-        initial_parameters=np.array([0.1, 0.2, 0.3, 0.4]),
-        noise_backend='none',
-        optimizer='COBYLA',
-        ansatz=qc,
-        ansatz_reps=2,
-        default_shots=1024,
+    consumer = KafkaConsumer(
+        producer_config.topic,
+        bootstrap_servers=producer_config.servers,
+        auto_offset_reset='earliest',
+        consumer_timeout_ms=20_000,
     )
+    with closing(consumer):
+        messages = [message.value for message in islice(consumer, 2)]
 
-    iteration_list = [
-        VQEProcess(
-            iteration=i + 1,
-            parameters=np.array([0.1 * (i + 1), 0.2 * (i + 1), 0.3, 0.4]),
-            result=np.float64(-0.5 - 0.1 * i),
-            std=np.float64(0.01),
-        )
-        for i in range(num_iterations)
-    ]
+    reader = VQEDecoratedResultInterface(new_client())
+    received = [reader.from_avro_bytes(message) for message in messages]
 
-    vqe_result = VQEResult(
-        initial_data=initial_data,
-        iteration_list=iteration_list,
-        minimum=np.float64(-0.7),
-        optimal_parameters=np.array([0.15, 0.25, 0.35, 0.45]),
-        maxcv=None,
-        minimization_time=np.float64(1.23),
-    )
-
-    # Build coords: simple diatomic along z-axis
-    coords = [[0.0, 0.0, float(i) * 0.735] for i in range(len(molecule_symbols))]
-
-    molecule = MoleculeInfo(
-        symbols=molecule_symbols,
-        coords=coords,
-        multiplicity=1,
-        charge=0,
-        units=DistanceUnit.ANGSTROM,
-        masses=None,
-    )
-
-    return VQEDecoratedResult(
-        vqe_result=vqe_result,
-        molecule=molecule,
-        basis_set=basis_set,
-        hamiltonian_time=np.float64(0.1),
-        mapping_time=np.float64(0.2),
-        vqe_time=np.float64(0.9),
-        total_time=np.float64(1.2),
-        molecule_id=molecule_id,
-        performance_start=performance_start,
-        performance_end=performance_end,
-    )
+    assert [(r.molecule_id, r.basis_set) for r in received] == [(3, 'sto3g'), (4, 'cc-pvdz')]
+    assert [reader.serialize(r)['vqe_result']['minimum'] for r in received] == [-0.71, -0.71]
+    assert received[0].performance_end == decorated_result.performance_end
 
 
-@pytest.fixture
-def pipeline_env(schema_registry_url, monkeypatch):
-    """Wire SchemaRegistry to the real containerised registry.
+def test_registered_schema_can_be_fetched_by_name_and_by_id(new_client):
+    interface = VQEDecoratedResultInterface(new_client())
+    schema = interface.schema  # reading it registers it
+    schema_id = interface.registry.cache['experiment.vqe'].id
 
-    Monkeypatches the settings and schema_registry module bindings so that
-    newly created SchemaRegistry instances connect to the testcontainer.
-    """
-    monkeypatch.setattr(
-        'quantum_pipeline.configs.settings.SCHEMA_REGISTRY_URL',
-        schema_registry_url,
-    )
-    monkeypatch.setattr(
-        'quantum_pipeline.utils.schema_registry.SCHEMA_REGISTRY_URL',
-        schema_registry_url,
-    )
-
-    return {'schema_registry_url': schema_registry_url}
+    assert json.loads(new_client().get_schema('experiment.vqe')) == schema
+    assert json.loads(new_client().fetch_schema_by_id(schema_id)) == schema
 
 
-@pytest.fixture
-def e2e_producer(producer_config, pipeline_env):
-    """Create a VQEKafkaProducer wired to the real Kafka + Schema Registry."""
-    producer = VQEKafkaProducer(producer_config)
-    yield producer
-    producer.close()
+def test_unknown_names_and_ids_are_errors(new_client):
+    with pytest.raises(KeyError, match='no-such-schema'):
+        new_client().get_schema('no-such-schema')
+    with pytest.raises(requests.HTTPError, match='404'):
+        new_client().fetch_schema_by_id(99_999)
 
 
-@pytest.mark.integration
-class TestKafkaPipelineE2E:
-    """End-to-end tests exercising Kafka + Schema Registry via testcontainers."""
+def test_registry_accepts_the_schema_as_successor_of_an_old_one(new_client, schema_registry_url):
+    """It refuses a new field without a default, and then no result can be sent at all."""
+    _register(schema_registry_url, 'upgrade-value', OLD_SCHEMA)
+    schema = json.dumps(VQEDecoratedResultInterface(new_client()).schema)
 
-    def test_full_pipeline_produce_consume_roundtrip(
-        self,
-        e2e_producer,
-        kafka_bootstrap_servers,
-        producer_config,
-        pipeline_env,
-    ):
-        """Full round-trip: serialize -> produce -> consume -> deserialize -> verify."""
-        result = _build_decorated_result()
-        topic = producer_config.topic
-
-        avro_bytes = e2e_producer.serializer.to_avro_bytes(result)
-        assert isinstance(avro_bytes, bytes)
-        assert len(avro_bytes) > 0
-
-        e2e_producer.producer.send(topic, avro_bytes).get(timeout=10)
-        e2e_producer.producer.flush()
-
-        consumer = _make_consumer(kafka_bootstrap_servers, topic)
-        messages = [msg.value for msg in consumer]
-        consumer.close()
-
-        assert avro_bytes in messages
-
-        consumed_bytes = messages[messages.index(avro_bytes)]
-
-        # The bytes include the Confluent wire format header (magic + schema ID)
-        # if the schema was registered. Verify the header is present.
-        cached = e2e_producer.registry.cache.get(e2e_producer.serializer.SCHEMA_NAME)
-        if cached is not None and cached.id is not None:
-            assert consumed_bytes[0:1] == b'\x00', 'Missing Confluent magic byte'
-            schema_id = int.from_bytes(consumed_bytes[1:5], byteorder='big')
-            assert schema_id > 0, 'Schema ID should be positive'
-
-            deserialized = e2e_producer.serializer.from_avro_bytes(consumed_bytes)
-
-            assert deserialized.basis_set == result.basis_set
-            assert deserialized.molecule_id == result.molecule_id
-            assert float(deserialized.total_time) == pytest.approx(float(result.total_time))
-            assert float(deserialized.vqe_time) == pytest.approx(float(result.vqe_time))
-            assert float(deserialized.hamiltonian_time) == pytest.approx(
-                float(result.hamiltonian_time)
-            )
-            assert float(deserialized.mapping_time) == pytest.approx(float(result.mapping_time))
-
-            assert float(deserialized.vqe_result.minimum) == pytest.approx(
-                float(result.vqe_result.minimum)
-            )
-            assert len(deserialized.vqe_result.iteration_list) == len(
-                result.vqe_result.iteration_list
-            )
-            np.testing.assert_allclose(
-                deserialized.vqe_result.optimal_parameters,
-                result.vqe_result.optimal_parameters,
-                atol=1e-10,
-            )
-
-            orig_proc = result.vqe_result.iteration_list[0]
-            deser_proc = deserialized.vqe_result.iteration_list[0]
-            assert deser_proc.iteration == orig_proc.iteration
-            assert float(deser_proc.result) == pytest.approx(float(orig_proc.result))
-
-            assert list(deserialized.molecule.symbols) == list(result.molecule.symbols)
-            assert deserialized.molecule.charge == result.molecule.charge
-            assert deserialized.molecule.multiplicity == result.molecule.multiplicity
-
-    def test_schema_auto_registration_on_produce(
-        self,
-        e2e_producer,
-        pipeline_env,
-    ):
-        """Producing a result should auto-register the schema in the real registry."""
-        result = _build_decorated_result()
-        sr_url = pipeline_env['schema_registry_url']
-
-        # Serialize (triggers schema registration via the interface property)
-        e2e_producer.serializer.to_avro_bytes(result)
-
-        schema_name = e2e_producer.serializer.SCHEMA_NAME
-        resp = requests.get(
-            f'{sr_url}/subjects/{schema_name}-value/versions/latest',
-            timeout=10,
-        )
-        assert resp.status_code == 200, (
-            f'Schema {schema_name} was not auto-registered. '
-            f'Response: {resp.status_code} {resp.text}'
-        )
-
-        body = resp.json()
-        assert 'schema' in body
-        assert 'id' in body
-        assert isinstance(body['id'], int)
-
-        registered_schema = json.loads(body['schema'])
-        assert registered_schema['name'] == 'VQEDecoratedResult'
-        assert registered_schema['type'] == 'record'
-
-        field_names = [f['name'] for f in registered_schema['fields']]
-        assert 'vqe_result' in field_names
-        assert 'molecule' in field_names
-        assert 'basis_set' in field_names
-
-    def test_multiple_observations_batch(
-        self,
-        e2e_producer,
-        kafka_bootstrap_servers,
-        pipeline_env,
-    ):
-        """Send multiple different VQEDecoratedResults, consume all, verify each."""
-        topic = 'test-batch-observations'
-        test_configs = [
-            {'molecule_symbols': ['H', 'H'], 'basis_set': 'sto-3g', 'molecule_id': 0},
-            {'molecule_symbols': ['Li', 'H'], 'basis_set': '6-31g', 'molecule_id': 1},
-            {
-                'molecule_symbols': ['H', 'H'],
-                'basis_set': 'cc-pvdz',
-                'molecule_id': 2,
-                'num_iterations': 3,
-            },
-            {'molecule_symbols': ['O', 'H', 'H'], 'basis_set': 'sto-3g', 'molecule_id': 3},
-        ]
-
-        sent_bytes = []
-        for config in test_configs:
-            result = _build_decorated_result(**config)
-            avro_bytes = e2e_producer.serializer.to_avro_bytes(result)
-            e2e_producer.producer.send(topic, avro_bytes).get(timeout=10)
-            sent_bytes.append(avro_bytes)
-
-        e2e_producer.producer.flush()
-
-        consumer = _make_consumer(kafka_bootstrap_servers, topic)
-        received = [msg.value for msg in consumer]
-        consumer.close()
-
-        assert len(received) == len(test_configs), (
-            f'Expected {len(test_configs)} messages, got {len(received)}'
-        )
-
-        # Verify each message can be deserialized if the Confluent header is present
-        schema_name = e2e_producer.serializer.SCHEMA_NAME
-        cached = e2e_producer.registry.cache.get(schema_name)
-        if cached is not None and cached.id is not None:
-            for i, (config, consumed) in enumerate(zip(test_configs, received, strict=False)):
-                deserialized = e2e_producer.serializer.from_avro_bytes(consumed)
-                assert deserialized.basis_set == config['basis_set'], (
-                    f'Message {i}: basis_set mismatch'
-                )
-                assert deserialized.molecule_id == config['molecule_id'], (
-                    f'Message {i}: molecule_id mismatch'
-                )
-                assert list(deserialized.molecule.symbols) == config['molecule_symbols'], (
-                    f'Message {i}: molecule symbols mismatch'
-                )
-                expected_iters = config.get('num_iterations', 1)
-                assert len(deserialized.vqe_result.iteration_list) == expected_iters, (
-                    f'Message {i}: iteration count mismatch'
-                )
-
-        for b in sent_bytes:
-            assert b in received
-
-    def test_avro_schema_compatibility(
-        self,
-        pipeline_env,
-    ):
-        """Register a schema, then verify a backward-compatible evolved version works."""
-        sr_url = pipeline_env['schema_registry_url']
-        subject = 'test_compat_check'
-
-        base_schema = {
-            'type': 'record',
-            'name': 'VQEProcessCompat',
-            'fields': [
-                {'name': 'iteration', 'type': 'int'},
-                {'name': 'parameters', 'type': {'type': 'array', 'items': 'double'}},
-                {'name': 'result', 'type': 'double'},
-                {'name': 'std', 'type': 'double'},
-            ],
-        }
-
-        resp = requests.post(
-            f'{sr_url}/subjects/{subject}-value/versions',
-            headers={'Content-Type': 'application/vnd.schemaregistry.v1+json'},
-            json={'schema': json.dumps(base_schema)},
-            timeout=10,
-        )
-        assert resp.status_code == 200, f'Failed to register base schema: {resp.text}'
-        base_id = resp.json()['id']
-        assert isinstance(base_id, int)
-
-        # Register backward-compatible evolved schema (add nullable field with default)
-        evolved_schema = {
-            'type': 'record',
-            'name': 'VQEProcessCompat',
-            'fields': [
-                {'name': 'iteration', 'type': 'int'},
-                {'name': 'parameters', 'type': {'type': 'array', 'items': 'double'}},
-                {'name': 'result', 'type': 'double'},
-                {'name': 'std', 'type': 'double'},
-                {'name': 'convergence_delta', 'type': ['null', 'double'], 'default': None},
-            ],
-        }
-
-        resp2 = requests.post(
-            f'{sr_url}/subjects/{subject}-value/versions',
-            headers={'Content-Type': 'application/vnd.schemaregistry.v1+json'},
-            json={'schema': json.dumps(evolved_schema)},
-            timeout=10,
-        )
-        assert resp2.status_code == 200, f'Evolved schema should be compatible: {resp2.text}'
-        evolved_id = resp2.json()['id']
-        assert evolved_id != base_id, 'Evolved schema should get a different ID'
-
-        versions_resp = requests.get(
-            f'{sr_url}/subjects/{subject}-value/versions',
-            timeout=10,
-        )
-        assert versions_resp.status_code == 200
-        versions = versions_resp.json()
-        assert len(versions) == 2, f'Expected 2 versions, got {versions}'
-
-        latest_resp = requests.get(
-            f'{sr_url}/subjects/{subject}-value/versions/latest',
-            timeout=10,
-        )
-        latest_schema = json.loads(latest_resp.json()['schema'])
-        field_names = [f['name'] for f in latest_schema['fields']]
-        assert 'convergence_delta' in field_names
-
-    def test_pipeline_with_performance_data(
-        self,
-        e2e_producer,
-        kafka_bootstrap_servers,
-        pipeline_env,
-    ):
-        """Test round-trip with VQEDecoratedResult containing performance data."""
-        perf_start = {
-            'system': {
-                'cpu': {'percent': 25.0, 'count': 8},
-                'memory': {'total': 16_000_000_000, 'used': 8_000_000_000, 'percent': 50.0},
-            },
-            'container_type': 'docker',
-            'gpu': [
-                {'utilization_gpu': 10.0, 'utilization_memory': 20.0, 'power_draw': 50.0},
-            ],
-        }
-        perf_end = {
-            'system': {
-                'cpu': {'percent': 75.0, 'count': 8},
-                'memory': {'total': 16_000_000_000, 'used': 12_000_000_000, 'percent': 75.0},
-            },
-            'container_type': 'docker',
-            'gpu': [
-                {'utilization_gpu': 90.0, 'utilization_memory': 80.0, 'power_draw': 200.0},
-            ],
-        }
-
-        result = _build_decorated_result(
-            performance_start=perf_start,
-            performance_end=perf_end,
-        )
-
-        delta = result.get_performance_delta()
-        assert delta['cpu_usage_delta'] == pytest.approx(50.0)
-        assert delta['container_type'] == 'docker'
-        assert 'gpu_deltas' in delta
-
-        topic = 'test-perf-data'
-
-        avro_bytes = e2e_producer.serializer.to_avro_bytes(result)
-        e2e_producer.producer.send(topic, avro_bytes).get(timeout=10)
-        e2e_producer.producer.flush()
-
-        consumer = _make_consumer(kafka_bootstrap_servers, topic)
-        messages = [msg.value for msg in consumer]
-        consumer.close()
-
-        assert avro_bytes in messages
-
-        schema_name = e2e_producer.serializer.SCHEMA_NAME
-        cached = e2e_producer.registry.cache.get(schema_name)
-        if cached is not None and cached.id is not None:
-            consumed = messages[messages.index(avro_bytes)]
-            deserialized = e2e_producer.serializer.from_avro_bytes(consumed)
-
-            # Performance data is serialized as JSON strings in Avro
-            assert deserialized.performance_start is not None
-            assert deserialized.performance_end is not None
-            assert deserialized.performance_start['container_type'] == 'docker'
-            assert deserialized.performance_end['system']['cpu']['percent'] == 75.0
-
-            deser_delta = deserialized.get_performance_delta()
-            assert deser_delta['cpu_usage_delta'] == pytest.approx(50.0)
-            assert deser_delta['container_type'] == 'docker'
+    assert _register(schema_registry_url, 'upgrade-value', schema)
