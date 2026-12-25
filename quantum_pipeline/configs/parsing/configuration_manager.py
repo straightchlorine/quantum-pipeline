@@ -52,7 +52,8 @@ class ConfigurationManager:
             'sasl_ssl': args.sasl_ssl,
             'ssl_check_hostname': args.disable_ssl_check_hostname,
             'cert_config': {
-                'ssl_dir': args.ssl_dir,
+                # --ssl-cafile and its siblings are paths of their own, not names inside --ssl-dir
+                'ssl_dir': args.ssl_dir if args.ssl_cafile is None else '',
                 'ssl_cafile': args.ssl_cafile
                 if args.ssl_cafile is not None
                 else DEFAULTS['kafka']['security']['certs']['cafile'],
@@ -174,7 +175,8 @@ class ConfigurationManager:
                 )
 
             self.logger.info(f'Configuration loaded from:\n\n{file_path}\n')
-            self.logger.debug(f'Loaded configurations:\n\n{config_dict}\n')
+            loaded = {**config_dict, 'kafka_config': kafka_config.to_dict()}
+            self.logger.debug(f'Loaded configurations:\n\n{_redact_sensitive(loaded)}\n')
             return config_dict
 
         except FileNotFoundError:
@@ -195,20 +197,17 @@ class ConfigurationManager:
         if args.load:
             config_dict.update(self.load(args.load))
 
-        if hasattr(args, 'enable_performance_monitoring') and args.enable_performance_monitoring:
-            self.logger.info('Initializing performance monitoring from command line arguments')
-            export_formats = getattr(args, 'performance_export_format', 'both')
-            if isinstance(export_formats, str):
-                if export_formats == 'both':
-                    export_formats = ['json', 'prometheus']
-                else:
-                    export_formats = [export_formats]
-
+        # config_dict, not args: a loaded file decides this too
+        if config_dict['enable_performance_monitoring']:
+            self.logger.info('Initializing performance monitoring')
+            export_format = config_dict['performance_export_format']
             init_performance_monitoring(
                 enabled=True,
-                collection_interval=args.performance_interval,
-                pushgateway_url=args.performance_pushgateway,
-                export_format=export_formats,
+                collection_interval=config_dict['performance_interval'],
+                pushgateway_url=config_dict['performance_pushgateway'],
+                export_format=['json', 'prometheus']
+                if export_format == 'both'
+                else [export_format],
             )
 
         if args.dump:

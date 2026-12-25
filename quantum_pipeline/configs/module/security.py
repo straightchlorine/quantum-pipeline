@@ -90,7 +90,10 @@ class SecurityConfig:
         return cls(
             ssl=data.get('ssl', False),
             sasl_ssl=data.get('sasl_ssl', False),
-            ssl_check_hostname=data.get('ssl_check_hostname', False),
+            # left out must not mean switched off
+            ssl_check_hostname=data.get(
+                'ssl_check_hostname', DEFAULTS['kafka']['security']['ssl_check_hostname']
+            ),
             cert_config=CertConfig.from_dict(data.get('cert_config', {})),
             sasl_opts=SaslSslOpts.from_dict(data.get('sasl_opts', {})),
         )
