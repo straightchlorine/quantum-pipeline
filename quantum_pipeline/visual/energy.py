@@ -61,7 +61,7 @@ class EnergyPlotter:
         """
         iterations, energy_values, stds = self._filter_points()
 
-        plt.figure(figsize=(10, 6))
+        fig = plt.figure(figsize=(10, 6))
         plt.errorbar(
             iterations,
             energy_values,
@@ -80,9 +80,12 @@ class EnergyPlotter:
         plt.legend()
         plt.grid()
 
-        return save_plot(
+        plot_path = save_plot(
             plt,
             settings.ENERGY_CONVERGENCE_PLOT_DIR,
             settings.ENERGY_CONVERGENCE_PLOT,
             self.symbols,
         )
+
+        plt.close(fig)
+        return plot_path

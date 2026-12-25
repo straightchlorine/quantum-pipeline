@@ -1,314 +1,242 @@
-"""Tests for report generation."""
+"""Tests for the PDF report: what goes into it, and what ends up on the pages."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.platypus import Paragraph, Spacer, Table
 
+from quantum_pipeline.configs import settings
 from quantum_pipeline.report.configuration import ReportConfiguration
 from quantum_pipeline.report.content_builder import ReportContentBuilder
-from quantum_pipeline.report.renderer import PDFRenderer
 from quantum_pipeline.report.report_generator import ReportGenerator
 from quantum_pipeline.structures.vqe_observation import VQEProcess
 
 
 @pytest.fixture
-def report_config():
-    """Create a ReportConfiguration for testing."""
-    return ReportConfiguration()
+def gen_dir(tmp_path, monkeypatch):
+    """Reports and plots go to a temporary folder."""
+    monkeypatch.setattr(settings, 'GEN_DIR', tmp_path)
+    for name in (
+        'MOLECULE_PLOT_DIR',
+        'OPERATOR_COEFFS_PLOT_DIR',
+        'OPERATOR_CPLX_COEFFS_PLOT_DIR',
+        'ENERGY_CONVERGENCE_PLOT_DIR',
+    ):
+        monkeypatch.setattr(settings, name, tmp_path / name)
+
+    yield tmp_path
+    plt.close('all')
 
 
 @pytest.fixture
-def report_generator(report_config):
-    """Create a ReportGenerator instance."""
-    return ReportGenerator(
-        report_name='test_report.pdf',
-        config=report_config,
-    )
+def plot(tmp_path):
+    path = tmp_path / 'plot.png'
+    plt.imsave(path, np.zeros((4, 4)))
+    return path
 
 
-@pytest.fixture
-def sample_vqe_processes():
-    """Create sample VQE processes."""
-    processes = []
-    for i in range(5):
-        process = VQEProcess(
-            iteration=i + 1,
-            parameters=np.random.random(4),
-            result=2.0 - i * 0.3,
-            std=0.05,
-        )
-        processes.append(process)
-    return processes
+class TestContent:
+    def test_items_keep_the_order_they_were_added_in(self):
+        report = ReportGenerator()
 
+        report.add_header('First')
+        report.add_insight('Second', 'Third')
+        report.new_page()
+        report.add_header('Fourth')
 
-class TestReportGeneratorInitialization:
-    """Test ReportGenerator initialization."""
+        content = report.content_builder.get_content()
+        texts = [item.text for item in content if isinstance(item, Paragraph)]
+        assert texts == ['First', 'Second', 'Third', 'Fourth']
+        assert content[-2] == ('new_page',)
 
-    def test_generator_creation_default(self):
-        """Test creating generator with default parameters."""
-        gen = ReportGenerator()
-        assert gen is not None
-        assert gen.report_name == 'quantum_report.pdf'
-        assert gen.config is not None
+    def test_titles_and_text_have_their_own_style(self):
+        builder = ReportContentBuilder()
 
-    def test_generator_creation_custom_name(self):
-        """Test creating generator with custom report name."""
-        gen = ReportGenerator(report_name='custom_report.pdf')
-        assert gen.report_name == 'custom_report.pdf'
+        builder.add_insight('Title', 'Text')
 
-    def test_generator_creation_custom_config(self, report_config):
-        """Test creating generator with custom config."""
-        gen = ReportGenerator(config=report_config)
-        assert gen.config == report_config
+        title, _, text, _ = builder.get_content()
+        assert (title.style.name, text.style.name) == ('CustomHeading', 'BodyText')
 
-    def test_generator_has_content_builder(self, report_generator):
-        """Test that generator has content builder."""
-        assert report_generator.content_builder is not None
-        assert isinstance(report_generator.content_builder, ReportContentBuilder)
+    def test_metrics_become_a_table_of_text(self):
+        report = ReportGenerator()
 
-    def test_generator_has_pdf_renderer(self, report_generator):
-        """Test that generator has PDF renderer."""
-        assert report_generator.pdf_renderer is not None
-        assert isinstance(report_generator.pdf_renderer, PDFRenderer)
+        report.add_metrics({'Energy': -1.137, 'Steps': 20, 'nit': None})
 
-    def test_generator_has_logger(self, report_generator):
-        """Test that generator has logger."""
-        assert report_generator.logger is not None
-
-    def test_custom_logger(self):
-        """Test creating generator with custom logger."""
-        mock_logger = MagicMock()
-        gen = ReportGenerator(logger=mock_logger)
-        assert gen.logger == mock_logger
-
-
-class TestContentManipulation:
-    """Test adding content to reports."""
-
-    def test_add_insight(self, report_generator):
-        """Test adding insight to report."""
-        report_generator.add_insight('Test Title', 'Test insight content')
-        assert report_generator.content_builder is not None
-
-    def test_add_header(self, report_generator):
-        """Test adding header to report."""
-        report_generator.add_header('Test Header')
-        assert report_generator.content_builder is not None
-
-    def test_multiple_insights(self, report_generator):
-        """Test adding multiple insights."""
-        for i in range(5):
-            report_generator.add_insight(f'Title {i}', f'Content {i}')
-
-    def test_multiple_headers(self, report_generator):
-        """Test adding multiple headers."""
-        for i in range(3):
-            report_generator.add_header(f'Header {i}')
-
-    def test_empty_insight(self, report_generator):
-        """Test adding empty insight."""
-        report_generator.add_insight('', '')
-
-    def test_long_insight(self, report_generator):
-        """Test adding very long insight."""
-        long_content = 'x' * 10000
-        report_generator.add_insight('Long Title', long_content)
-
-    def test_special_characters_in_content(self, report_generator):
-        """Test content with special characters."""
-        report_generator.add_insight('Title', 'Content with special chars: @#$%^&*()')
-
-    def test_unicode_content(self, report_generator):
-        """Test content with unicode characters."""
-        report_generator.add_insight('Greek', 'α β γ δ ε')  # noqa: RUF001
-
-
-class TestReportConfiguration:
-    """Test ReportConfiguration handling."""
-
-    def test_default_config(self, report_config):
-        """Test that default config is created."""
-        assert report_config is not None
-
-    def test_config_in_generator(self, report_generator, report_config):
-        """Test config is properly stored in generator."""
-        assert report_generator.config == report_config
-
-    def test_different_configs(self):
-        """Test creating generators with different configs."""
-        config1 = ReportConfiguration()
-        config2 = ReportConfiguration()
-        gen1 = ReportGenerator(config=config1)
-        gen2 = ReportGenerator(config=config2)
-        assert gen1.config is config1
-        assert gen2.config is config2
-
-    def test_none_config_creates_default(self):
-        """Test that None config creates default."""
-        gen = ReportGenerator(config=None)
-        assert gen.config is not None
-
-
-class TestReportNaming:
-    """Test report naming conventions."""
-
-    def test_pdf_extension(self, report_generator):
-        """Test report has PDF extension."""
-        assert report_generator.report_name.endswith('.pdf')
-
-    def test_custom_pdf_name(self):
-        """Test custom PDF file naming."""
-        names = ['report1.pdf', 'results_2024.pdf', 'vqe_output.pdf']
-        for name in names:
-            gen = ReportGenerator(report_name=name)
-            assert gen.report_name == name
-
-    def test_report_name_with_path(self):
-        """Test report name with file path."""
-        gen = ReportGenerator(report_name='/tmp/test_report.pdf')
-        assert gen.report_name == '/tmp/test_report.pdf'
-
-    def test_report_name_with_unicode(self):
-        """Test report name with unicode characters."""
-        gen = ReportGenerator(report_name='отчет_2024.pdf')
-        assert gen.report_name == 'отчет_2024.pdf'
-
-
-class TestContentBuilder:
-    """Test ReportContentBuilder integration."""
-
-    def test_content_builder_methods(self, report_generator):
-        """Test that content builder methods are accessible."""
-        assert hasattr(report_generator.content_builder, 'add_insight')
-        assert hasattr(report_generator.content_builder, 'add_header')
-
-    def test_content_builder_delegation(self, report_generator):
-        """Test that add methods delegate to content builder."""
-        with patch.object(report_generator.content_builder, 'add_insight') as mock_add:
-            report_generator.add_insight('Title', 'Content')
-            mock_add.assert_called_once_with('Title', 'Content')
-
-    def test_content_builder_header_delegation(self, report_generator):
-        """Test that add_header delegates to content builder."""
-        with patch.object(report_generator.content_builder, 'add_header') as mock_add:
-            report_generator.add_header('Header')
-            mock_add.assert_called_once_with('Header')
-
-
-class TestPDFRendering:
-    """Test PDF rendering integration."""
-
-    def test_pdf_renderer_exists(self, report_generator):
-        """Test that PDF renderer is available."""
-        assert report_generator.pdf_renderer is not None
-
-    def test_pdf_renderer_type(self, report_generator):
-        """Test PDF renderer is correct type."""
-        assert isinstance(report_generator.pdf_renderer, PDFRenderer)
-
-    def test_pdf_renderer_config(self, report_generator, report_config):
-        """Test that PDF renderer has correct config."""
-        assert report_generator.pdf_renderer is not None
-
-
-class TestEdgeCases:
-    """Test edge cases and boundary conditions."""
-
-    def test_generator_with_empty_name(self):
-        """Test generator with empty report name."""
-        gen = ReportGenerator(report_name='')
-        assert gen.report_name == ''
-
-    def test_generator_with_very_long_name(self):
-        """Test generator with very long report name."""
-        long_name = 'x' * 1000 + '.pdf'
-        gen = ReportGenerator(report_name=long_name)
-        assert gen.report_name == long_name
-
-    def test_multiple_generators(self):
-        """Test creating multiple generator instances."""
-        generators = [ReportGenerator(report_name=f'report_{i}.pdf') for i in range(10)]
-        assert len(generators) == 10
-        for i, gen in enumerate(generators):
-            assert gen.report_name == f'report_{i}.pdf'
-
-    def test_generator_independence(self):
-        """Test that generators are independent."""
-        gen1 = ReportGenerator(report_name='report1.pdf')
-        gen2 = ReportGenerator(report_name='report2.pdf')
-
-        gen1.add_insight('Insight 1', 'Content 1')
-        gen2.add_insight('Insight 2', 'Content 2')
-
-        # Generators should not interfere
-        assert gen1.report_name == 'report1.pdf'
-        assert gen2.report_name == 'report2.pdf'
-
-    def test_special_characters_in_filename(self):
-        """Test special characters in filename."""
-        names = [
-            'report-2024.pdf',
-            'report_final.pdf',
-            'report (1).pdf',
-            'report[v2].pdf',
+        table, spacer = report.content_builder.get_content()
+        header, *rows = table._cellvalues
+        assert header == ['Metric', 'Value']
+        assert [(name, value.text) for name, value in rows] == [
+            ('Energy', '-1.137'),
+            ('Steps', '20'),
+            ('nit', 'None'),
         ]
-        for name in names:
-            gen = ReportGenerator(report_name=name)
-            assert gen.report_name == name
+        assert isinstance(spacer, Spacer)
 
-    def test_report_name_with_spaces(self):
-        """Test report name with spaces."""
-        gen = ReportGenerator(report_name='my report 2024.pdf')
-        assert gen.report_name == 'my report 2024.pdf'
+    def test_table_takes_custom_widths(self):
+        report = ReportGenerator()
 
+        report.add_table([['a', 'b', 'c']], col_widths=[10, 20, 30])
 
-class TestReportContentBuilderIntegration:
-    """Test integration with content builder."""
+        assert report.content_builder.get_content()[0]._argW == [10, 20, 30]
 
-    def test_content_builder_is_created(self, report_generator):
-        """Test that content builder is created."""
-        assert report_generator.content_builder is not None
+    def test_missing_plot_file_is_an_error(self, tmp_path):
+        with pytest.raises(FileNotFoundError, match=r'missing\.png'):
+            ReportContentBuilder().append_plot_path(tmp_path / 'missing.png', (1, 1))
 
-    def test_content_builder_can_add_content(self, report_generator):
-        """Test that content builder can add content."""
-        # These should not raise
-        report_generator.add_insight('Test', 'Content')
-        report_generator.add_header('Header')
+    def test_every_plot_is_drawn_and_has_its_configured_size(self, gen_dir):
+        report = ReportGenerator()
+        operator = [('ZZ', 0.5 + 0.1j)]
+        run = [VQEProcess(iteration=1, parameters=np.zeros(1), result=-1.0, std=0.0)]
 
-    def test_multiple_content_additions(self, report_generator):
-        """Test adding multiple pieces of content."""
-        for i in range(10):
-            report_generator.add_insight(f'Title {i}', f'Content {i}')
-            report_generator.add_header(f'Header {i}')
-
-    def test_content_order_preservation(self, report_generator):
-        """Test that content additions are recorded."""
-        # Add content in order
-        report_generator.add_header('Header 1')
-        report_generator.add_insight('Title 1', 'Content 1')
-        report_generator.add_header('Header 2')
-        report_generator.add_insight('Title 2', 'Content 2')
-
-        # Should complete without error
-
-
-class TestReportGeneratorWithVQEData:
-    """Test report generator with VQE-specific data."""
-
-    def test_generator_accepts_vqe_processes(self, report_generator, sample_vqe_processes):
-        """Test that generator can be created with VQE data."""
-        # Should be able to create generator and add VQE-related content
-        report_generator.add_insight(
-            'VQE Results', f'Completed {len(sample_vqe_processes)} iterations'
+        report.add_molecule_plot(
+            MoleculeInfo(symbols=['H', 'H'], coords=[(0, 0, 0), (0, 0, 0.74)], masses=[1.0, 1.0])
         )
+        report.add_convergence_plot(run, ['H', 'H'])
+        report.add_operator_coefficients_plot(operator, ['H', 'H'])
+        report.add_complex_operator_coefficients_plot(operator, ['H', 'H'])
 
-    def test_report_with_convergence_data(self, report_generator):
-        """Test report with convergence data."""
-        energies = [2.0, 1.8, 1.6, 1.4, 1.2]
-        report_generator.add_insight('Energy Convergence', f'Minimum energy: {min(energies)}')
+        folders = (
+            'MOLECULE_PLOT_DIR',
+            'ENERGY_CONVERGENCE_PLOT_DIR',
+            'OPERATOR_COEFFS_PLOT_DIR',
+            'OPERATOR_CPLX_COEFFS_PLOT_DIR',
+        )
+        content = report.content_builder.get_content()
+        for (_, image, _), folder in zip(content, folders, strict=True):
+            (saved,) = (gen_dir / folder).iterdir()
+            assert image.getSize() == ImageReader(saved).getSize()
 
-    def test_report_with_optimization_results(self, report_generator):
-        """Test report with optimization results."""
-        report_generator.add_insight('Optimization Results', 'Final energy: -1.2 Ha')
-        report_generator.add_insight('Parameters', 'θ0=0.5, θ1=1.2, θ2=0.8, θ3=2.1')
+        config = ReportConfiguration()
+        assert [size for *_, size in content] == [
+            config.molecule_size,
+            config.convergence_size,
+            config.op_coeff_size,
+            config.complex_op_coeff_size,
+        ]
+
+
+class TestPDF:
+    def test_report_is_written_page_by_page(self, gen_dir, pdf_pages):
+        report = ReportGenerator(report_name='run.pdf')
+        report.add_insight('Energy analysis', 'Results')
+        report.add_metrics({'Steps': 20})
+        report.new_page()
+        report.add_header('Operators')
+
+        report.generate_report()
+
+        first, second = pdf_pages(gen_dir / 'run.pdf')
+        assert first.text == 'Energy analysis Results Metric Value Steps 20'
+        assert second.text == 'Operators'
+
+    def test_default_name(self, gen_dir):
+        report = ReportGenerator()
+        report.add_header('Title')
+
+        report.generate_report()
+
+        assert (gen_dir / 'quantum_report.pdf').exists()
+
+    @pytest.mark.parametrize(('n_plots', 'pages'), [(1, 1), (2, 2), (3, 3)])
+    def test_plot_that_does_not_fit_starts_a_page(self, gen_dir, pdf_pages, plot, n_plots, pages):
+        report = ReportGenerator(report_name='plots.pdf')
+        for _ in range(n_plots):
+            report.content_builder.append_plot_path(plot, (500, 400))
+
+        report.generate_report()
+
+        drawn = pdf_pages(gen_dir / 'plots.pdf')
+        assert [page.images for page in drawn] == [1] * pages
+
+    def test_table_that_does_not_fit_starts_a_page(self, gen_dir, pdf_pages, plot):
+        """The metrics table used to run off the page below the molecule plot."""
+        report = ReportGenerator(report_name='table.pdf')
+        report.content_builder.append_plot_path(plot, (500, 400))
+        report.add_metrics({f'metric {i}': i for i in range(20)})
+
+        report.generate_report()
+
+        first, second = pdf_pages(gen_dir / 'table.pdf')
+        assert (first.images, first.text) == (1, '')
+        assert second.text.startswith('Metric Value metric 0 0')
+        assert second.text.endswith('metric 19 19')
+
+    def test_long_values_stay_inside_the_table(self):
+        message = ' '.join(['CONVERGENCE: RELATIVE REDUCTION OF F <= FACTR*EPSMCH'] * 3)
+        report = ReportGenerator()
+
+        report.add_metrics({'Energy offset (nuclear repulsion + frozen core)': message})
+
+        table = report.content_builder.get_content()[0]
+        name, value = table._cellvalues[1]
+        name_width, value_width = table._argW
+        assert stringWidth(name, 'Helvetica', 10) < name_width
+        # the text is kept as it is and broken into lines that fit
+        assert value.getPlainText() == message
+        assert value.wrap(value_width - 12, 1000)[0] <= value_width
+        assert len(value.blPara.lines) > 1
+
+    def test_molecules_with_the_same_atoms_keep_their_own_picture(self, gen_dir):
+        """Both plots are saved under one name; each page has to show the one drawn for it."""
+        report = ReportGenerator(report_name='two.pdf')
+        for distance in (0.74, 3.0):
+            report.add_molecule_plot(
+                MoleculeInfo(
+                    symbols=['H', 'H'], coords=[(0, 0, 0), (0, 0, distance)], masses=[1.0, 1.0]
+                )
+            )
+
+        first, second = (image for _, image, _ in report.content_builder.get_content())
+
+        assert len(list((gen_dir / 'MOLECULE_PLOT_DIR').iterdir())) == 1
+        assert first.getRGBData() != second.getRGBData()
+
+    def test_items_are_stacked_from_the_top_margin(self, gen_dir):
+        """Each item starts below the one before; nothing is drawn over something else."""
+        report = ReportGenerator()
+        report.add_insight('Title', 'Text')
+        report.add_metrics({'a': 1})
+        drawn = []
+
+        def record(self, _canvas, x, y, *_args, **_kwargs):
+            drawn.append((x, y, self.height if not isinstance(self, Table) else self._height))
+
+        with (
+            patch.object(Paragraph, 'drawOn', record),
+            patch.object(Spacer, 'drawOn', record),
+            patch.object(Table, 'drawOn', record),
+        ):
+            report.generate_report()
+
+        config = ReportConfiguration()
+        tops = [y + height for _, y, height in drawn]
+        assert tops[0] == pytest.approx(config.page_size[1] - config.margin)
+        assert drawn[0][0] == config.margin
+        for (_, y, _), next_top in zip(drawn, tops[1:], strict=False):
+            assert next_top <= y + 1e-6
+
+    def test_custom_config_reaches_the_pages(self, gen_dir):
+        config = ReportConfiguration()
+        config.page_size = (300, 400)
+        report = ReportGenerator(report_name='small.pdf', config=config)
+        report.add_header('Title')
+
+        report.generate_report()
+
+        assert b'/MediaBox [ 0 0 300 400 ]' in (gen_dir / 'small.pdf').read_bytes()
+
+    def test_failure_is_logged_and_raised(self, gen_dir, caplog):
+        report = ReportGenerator()
+
+        with (
+            patch.object(report.pdf_renderer, 'render', side_effect=OSError('disk full')),
+            pytest.raises(OSError, match='disk full'),
+        ):
+            report.generate_report()
+
+        assert 'Report generation failed: disk full' in caplog.text

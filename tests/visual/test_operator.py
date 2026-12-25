@@ -1,350 +1,93 @@
-"""Tests for operator coefficient visualization (OperatorViewer)."""
+"""Tests for the two operator coefficient plots."""
 
-from unittest.mock import MagicMock, patch
-
+import numpy as np
 import pytest
 
+from quantum_pipeline.visual.operator import OperatorViewer
 
-class TestPlotOperatorCoefficients:
-    """Test OperatorViewer.plot_operator_coefficients."""
-
-    @pytest.fixture
-    def simple_qubit_op(self):
-        """Qubit op with a few significant terms (list of (label, coeff) tuples)."""
-        return [
-            ('IZ', 0.5 + 0.1j),
-            ('ZI', -0.3 + 0.2j),
-            ('XX', 0.8 + 0.0j),
-        ]
-
-    @pytest.fixture
-    def op_with_negligible(self):
-        """Qubit op containing terms below the default threshold (1e-2)."""
-        return [
-            ('IZ', 0.5 + 0.0j),
-            ('ZI', 0.001 + 0.001j),  # negligible
-            ('XX', 0.002 + 0.0j),  # negligible
-            ('YY', -0.4 + 0.0j),
-        ]
-
-    @pytest.fixture
-    def large_qubit_op(self):
-        """Qubit op with > 50 significant terms to trigger subsampling."""
-        return [(f'P{i}', 0.5 + 0.1j) for i in range(80)]
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_returns_plot_path(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        result = OperatorViewer.plot_operator_coefficients(simple_qubit_op, symbols='H2')
-
-        assert result == '/tmp/plot.png'
-        mock_save.assert_called_once()
-        mock_plt.close.assert_called_once_with(mock_fig)
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_creates_horizontal_bar_chart(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        OperatorViewer.plot_operator_coefficients(simple_qubit_op, symbols='H2')
-
-        # Two barh calls: real parts and imaginary parts
-        assert mock_ax.barh.call_count == 2
-        mock_ax.set_title.assert_called_once()
-        mock_ax.legend.assert_called_once()
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_custom_title(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        OperatorViewer.plot_operator_coefficients(simple_qubit_op, symbols='H2', title='My Title')
-
-        mock_ax.set_title.assert_called_once_with('My Title', fontsize=14)
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_negligible_terms_grouped_as_other(self, mock_plt, mock_save, op_with_negligible):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        OperatorViewer.plot_operator_coefficients(op_with_negligible, symbols='H2')
-
-        ytick_call = mock_ax.set_yticklabels.call_args
-        labels = ytick_call[0][0]
-        assert 'Other' in labels
-        # significant: IZ, YY → 2 significant + 1 Other = 3
-        assert len(labels) == 3
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_high_threshold_groups_all(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        OperatorViewer.plot_operator_coefficients(simple_qubit_op, symbols='H2', threshold=10.0)
-
-        labels = mock_ax.set_yticklabels.call_args[0][0]
-        # All terms are below threshold=10 → only 'Other'
-        assert labels == ['Other']
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_zero_threshold_shows_all(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        OperatorViewer.plot_operator_coefficients(simple_qubit_op, symbols='H2', threshold=0.0)
-
-        labels = mock_ax.set_yticklabels.call_args[0][0]
-        assert len(labels) == 3
-        assert 'Other' not in labels
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_max_terms_limits_output(self, mock_plt, mock_save, large_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        OperatorViewer.plot_operator_coefficients(large_qubit_op, symbols='H2', max_terms=20)
-
-        labels = mock_ax.set_yticklabels.call_args[0][0]
-        assert len(labels) <= 20
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_small_op_no_subsampling(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        OperatorViewer.plot_operator_coefficients(simple_qubit_op, symbols='H2', max_terms=50)
-
-        labels = mock_ax.set_yticklabels.call_args[0][0]
-        assert len(labels) == 3
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_single_term(self, mock_plt, mock_save):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        op = [('ZZ', 1.0 + 0.0j)]
-        result = OperatorViewer.plot_operator_coefficients(op, symbols='H2')
-        assert result == '/tmp/plot.png'
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_purely_imaginary_coefficients(self, mock_plt, mock_save):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, mock_ax)
-        mock_save.return_value = '/tmp/plot.png'
-
-        op = [('XY', 0.0 + 0.5j), ('YX', 0.0 + 0.3j)]
-        OperatorViewer.plot_operator_coefficients(op, symbols='LiH')
-
-        mock_plt.tight_layout.assert_called_once()
-
-
-class TestPlotComplexCoefficientsPolar:
-    """Test OperatorViewer.plot_complex_coefficients_polar."""
-
-    @pytest.fixture
-    def simple_qubit_op(self):
-        return [
-            ('IZ', 0.5 + 0.1j),
-            ('ZI', -0.3 + 0.2j),
-            ('XX', 0.8 + 0.0j),
-        ]
-
-    @pytest.fixture
-    def op_with_negligible(self):
-        return [
-            ('IZ', 0.5 + 0.0j),
-            ('ZI', 0.001 + 0.001j),
-            ('XX', 0.002 + 0.0j),
-            ('YY', -0.4 + 0.0j),
-        ]
-
-    @pytest.fixture
-    def large_qubit_op(self):
-        return [(f'P{i}', 0.5 + 0.1j) for i in range(80)]
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_returns_plot_path(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax1 = MagicMock()
-        mock_ax2 = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, (mock_ax1, mock_ax2))
-        mock_save.return_value = '/tmp/polar.png'
-
-        result = OperatorViewer.plot_complex_coefficients_polar(simple_qubit_op, symbols='H2')
-
-        assert result == '/tmp/polar.png'
-        mock_save.assert_called_once()
-        mock_plt.close.assert_called_once_with(mock_fig)
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_creates_magnitude_and_phase_subplots(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax1 = MagicMock()
-        mock_ax2 = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, (mock_ax1, mock_ax2))
-        mock_save.return_value = '/tmp/polar.png'
-
-        OperatorViewer.plot_complex_coefficients_polar(simple_qubit_op, symbols='H2')
-
-        # magnitude bar on ax1, phase bar on ax2
-        mock_ax1.bar.assert_called_once()
-        mock_ax2.bar.assert_called_once()
-        mock_ax1.set_title.assert_called_once()
-        mock_ax2.set_title.assert_called_once()
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_custom_title_propagated(self, mock_plt, mock_save, simple_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax1 = MagicMock()
-        mock_ax2 = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, (mock_ax1, mock_ax2))
-        mock_save.return_value = '/tmp/polar.png'
-
-        OperatorViewer.plot_complex_coefficients_polar(
-            simple_qubit_op, symbols='H2', title='Polar View'
-        )
-
-        mag_title = mock_ax1.set_title.call_args[0][0]
-        phase_title = mock_ax2.set_title.call_args[0][0]
-        assert 'Polar View' in mag_title
-        assert 'Polar View' in phase_title
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_negligible_terms_grouped_polar(self, mock_plt, mock_save, op_with_negligible):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax1 = MagicMock()
-        mock_ax2 = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, (mock_ax1, mock_ax2))
-        mock_save.return_value = '/tmp/polar.png'
-
-        OperatorViewer.plot_complex_coefficients_polar(op_with_negligible, symbols='H2')
-
-        labels = mock_ax1.set_xticklabels.call_args[0][0]
-        assert 'Other' in labels
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_max_terms_limits_polar(self, mock_plt, mock_save, large_qubit_op):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax1 = MagicMock()
-        mock_ax2 = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, (mock_ax1, mock_ax2))
-        mock_save.return_value = '/tmp/polar.png'
-
-        OperatorViewer.plot_complex_coefficients_polar(large_qubit_op, symbols='H2', max_terms=15)
-
-        labels = mock_ax1.set_xticklabels.call_args[0][0]
-        assert len(labels) <= 15
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_all_real_coefficients(self, mock_plt, mock_save):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax1 = MagicMock()
-        mock_ax2 = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, (mock_ax1, mock_ax2))
-        mock_save.return_value = '/tmp/polar.png'
-
-        op = [('ZZ', 1.0 + 0.0j), ('XI', -0.5 + 0.0j)]
-        result = OperatorViewer.plot_complex_coefficients_polar(op, symbols='H2')
-        assert result == '/tmp/polar.png'
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_single_term_polar(self, mock_plt, mock_save):
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax1 = MagicMock()
-        mock_ax2 = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, (mock_ax1, mock_ax2))
-        mock_save.return_value = '/tmp/polar.png'
-
-        op = [('II', 0.3 + 0.4j)]
-        OperatorViewer.plot_complex_coefficients_polar(op, symbols='LiH')
-        mock_plt.tight_layout.assert_called_once()
-
-    @patch('quantum_pipeline.visual.operator.save_plot')
-    @patch('quantum_pipeline.visual.operator.plt')
-    def test_all_negligible_no_crash(self, mock_plt, mock_save):
-        """Sub-threshold terms with a non-zero sum still produce an 'Other' bucket."""
-        from quantum_pipeline.visual.operator import OperatorViewer
-
-        mock_fig = MagicMock()
-        mock_ax1 = MagicMock()
-        mock_ax2 = MagicMock()
-        mock_plt.subplots.return_value = (mock_fig, (mock_ax1, mock_ax2))
-        mock_save.return_value = '/tmp/polar.png'
-
-        op = [('ZZ', 0.005 + 0.005j)]
-        # magnitude ≈ 0.007 < default threshold 0.01 but sum > 0 → 'Other'
-        OperatorViewer.plot_complex_coefficients_polar(op, symbols='H2')
-        labels = mock_ax1.set_xticklabels.call_args[0][0]
-        assert 'Other' in labels
+MIXED = [('IZ', 0.5 + 0.1j), ('ZI', 0.001 + 0.002j), ('XX', 0.003 + 0.0j), ('YY', -0.4 + 0.0j)]
+
+
+def _bars(ax, attribute):
+    """One list per bar series, in drawing order."""
+    return [[getattr(bar, attribute)() for bar in series] for series in ax.containers]
+
+
+def _labels(axis):
+    return [label.get_text() for label in axis.get_ticklabels()]
+
+
+class TestRealAndImaginaryParts:
+    def test_small_terms_are_summed_into_one_bar(self, figure, plot_dir):
+        path = OperatorViewer.plot_operator_coefficients(MIXED, symbols=['H', 'H'], title='H2')
+
+        assert path == plot_dir / 'operator_H_H.png'
+        assert path.stat().st_size > 0
+
+        (ax,) = figure().axes
+        assert _labels(ax.yaxis) == ['IZ', 'YY', 'Other']
+        real, imaginary = _bars(ax, 'get_width')
+        np.testing.assert_allclose(real, [0.5, -0.4, 0.004])
+        np.testing.assert_allclose(imaginary, [0.1, 0.0, 0.002])
+        assert ax.get_legend_handles_labels()[1] == ['Real', 'Imaginary']
+        assert ax.get_title() == 'H2'
+
+    @pytest.mark.parametrize(
+        ('threshold', 'labels'),
+        [(0.0, ['IZ', 'ZI', 'XX', 'YY']), (10.0, ['Other'])],
+    )
+    def test_threshold_decides_what_is_small(self, figure, threshold, labels):
+        OperatorViewer.plot_operator_coefficients(MIXED, symbols=['H'], threshold=threshold)
+
+        assert _labels(figure().axes[0].yaxis) == labels
+
+    def test_small_terms_that_cancel_get_no_bar(self, figure):
+        op = [('ZZ', 1.0 + 0j), ('XX', 0.001 + 0j), ('YY', -0.001 + 0j)]
+
+        OperatorViewer.plot_operator_coefficients(op, symbols=['H'])
+
+        assert _labels(figure().axes[0].yaxis) == ['ZZ']
+
+    def test_long_operators_are_thinned_evenly(self, figure):
+        op = [(f'P{i}', 1.0 + i + 0j) for i in range(9)]
+
+        OperatorViewer.plot_operator_coefficients(op, symbols=['H'], max_terms=5)
+
+        (ax,) = figure().axes
+        assert _labels(ax.yaxis) == ['P0', 'P2', 'P4', 'P6', 'P8']
+        # each label keeps its own value
+        assert _bars(ax, 'get_width')[0] == [1.0, 3.0, 5.0, 7.0, 9.0]
+
+
+class TestMagnitudeAndPhase:
+    def test_small_terms_are_grouped(self, figure, plot_dir):
+        op = [('IZ', 0.5j), ('YY', -0.4 + 0j), ('XX', 0.003 + 0j), ('ZI', -0.001 + 0j)]
+
+        path = OperatorViewer.plot_complex_coefficients_polar(op, symbols=['H', 'H'], title='H2')
+
+        assert path == plot_dir / 'operator_H_H.png'
+        assert path.stat().st_size > 0
+
+        magnitude, phase = figure().axes
+        assert _labels(magnitude.xaxis) == _labels(phase.xaxis) == ['IZ', 'YY', 'Other']
+        # Other: magnitudes add up (0.003 + 0.001), phases are averaged (0 and pi)
+        np.testing.assert_allclose(_bars(magnitude, 'get_height')[0], [0.5, 0.4, 0.004])
+        np.testing.assert_allclose(_bars(phase, 'get_height')[0], [np.pi / 2, np.pi, np.pi / 2])
+        assert magnitude.get_title() == 'H2 - Magnitude'
+        assert phase.get_title() == 'H2 - Phase'
+
+    @pytest.mark.filterwarnings('error')
+    def test_no_other_bar_when_every_term_counts(self, figure):
+        OperatorViewer.plot_complex_coefficients_polar([('ZZ', 1.0 + 0j)], symbols=['H'])
+
+        assert _labels(figure().axes[0].xaxis) == ['ZZ']
+
+    def test_long_operators_are_thinned_evenly(self, figure):
+        op = [(f'P{i}', 1.0 + i + 0j) for i in range(9)]
+
+        OperatorViewer.plot_complex_coefficients_polar(op, symbols=['H'], max_terms=5)
+
+        magnitude, phase = figure().axes
+        assert _labels(magnitude.xaxis) == ['P0', 'P2', 'P4', 'P6', 'P8']
+        assert _bars(magnitude, 'get_height')[0] == [1.0, 3.0, 5.0, 7.0, 9.0]
+        assert len(_bars(phase, 'get_height')[0]) == 5

@@ -191,9 +191,12 @@ class MoleculePlotter:
         )
 
         plt.tight_layout()
-        return save_plot(
+        plot_path = save_plot(
             plt,
             settings.MOLECULE_PLOT_DIR,
             settings.MOLECULE_PLOT,
             molecule.symbols,
         )
+
+        plt.close(self.fig)
+        return plot_path
