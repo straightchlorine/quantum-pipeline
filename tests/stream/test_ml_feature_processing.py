@@ -1,18 +1,13 @@
-"""Tests for quantum_ml_feature_processing.py - window features, summary and guards.
+"""The Spark job that turns the feature tables into the two ML tables.
 
-Only the pure DataFrame functions are exercised, on hand-built in-memory frames for the 5
-source tables (no Iceberg locally). Covers:
-- golden values of the window features on a 6-step run and a 1-step run
-- no look-ahead: row k of a truncated run equals row k of the full run (run-level labels excepted)
-- build_run_summary aggregates
-- validation: fan-out / uniqueness guards raise, NULL guard drops rows and logs experiment_ids
+The source tables are small frames in memory, as there is no Iceberg here.
 """
 
 import logging
-import os
 import sys
 from datetime import date
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -23,36 +18,6 @@ sys.path.insert(0, str(_AIRFLOW))
 sys.path.insert(0, str(_AIRFLOW / 'scripts'))
 
 import quantum_ml_feature_processing as mlf  # noqa: E402
-
-
-def _java_17_available() -> bool:
-    """Return True if Java 17+ is available (required by the installed PySpark)."""
-    import shutil
-    import subprocess
-
-    java = shutil.which('java')
-    if java is None:
-        return False
-    try:
-        result = subprocess.run(  # noqa: S603
-            [java, '-version'],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        output = result.stderr + result.stdout
-        for major in range(17, 30):
-            if f'version "{major}.' in output or f'version "{major}"' in output:
-                return True
-        return False
-    except Exception:
-        return False
-
-
-pytestmark = pytest.mark.skipif(
-    not _java_17_available(),
-    reason='Spark unavailable in this environment (requires Java 17+)',
-)
 
 # Columns that describe the whole run and are repeated on every iteration row.
 RUN_LEVEL_LABELS = {
@@ -79,23 +44,6 @@ ITER_DDL = (
     'experiment_id string, iteration_step int, iteration_energy double, energy_std_dev double, '
     'energy_delta double, parameter_delta_norm double, cumulative_min_energy double'
 )
-
-
-@pytest.fixture(scope='session')
-def spark():
-    """Session-scoped local[1] SparkSession."""
-    from pyspark.sql import SparkSession
-
-    os.environ.setdefault('PYSPARK_PYTHON', sys.executable)
-    session = (
-        SparkSession.builder.master('local[1]')
-        .appName('test_ml_feature_processing')
-        .config('spark.sql.shuffle.partitions', '2')
-        .config('spark.ui.enabled', 'false')
-        .getOrCreate()
-    )
-    yield session
-    session.stop()
 
 
 def _iter_rows(exp_id, energies, cummin, deltas, params):
@@ -176,6 +124,9 @@ def test_golden_window_features(golden):
         'energy_moving_std_5',
     ):
         assert first[name] is None, name
+
+    # distance above the best energy so far, relative to its size
+    assert [r['normalized_energy'] for r in a] == pytest.approx([0, 0, 0, 0.2, 0, 0])
 
     # rolling std is the sample std (ddof=1) of the trailing window, current row included
     w = mlf.ML_ROLLING_WINDOW
@@ -260,6 +211,17 @@ def test_run_summary_on_golden_frame(spark, golden):
     assert b['first_10_mean_energy'] == pytest.approx(-0.5)
 
 
+def test_first_and_last_ten_steps_of_a_longer_run(spark):
+    energies = [-0.1 * i for i in range(1, 13)]
+    rows = _iter_rows('a', energies, energies, [None] + [-0.1] * 11, [None] + [0.1] * 11)
+    df = mlf.build_iteration_features(_sources(spark, iter_rows=rows), _ids(spark, ('a',)), TODAY)
+
+    summary = mlf.build_run_summary(df, TODAY).first()
+
+    assert summary['first_10_mean_energy'] == pytest.approx(-0.55)
+    assert summary['last_10_mean_energy'] == pytest.approx(-0.75)
+
+
 def test_duplicated_vqe_results_row_raises_fan_out(spark):
     vqe_rows = [
         ('a', 'L-BFGS-B', 2, 42, 1024, 4, 6, -1.8, True),
@@ -302,41 +264,118 @@ def test_missing_performance_row_is_dropped_and_logged(spark, caplog):
     assert 'vqe_time' in warnings[0]
 
 
+def test_the_models_find_their_columns(golden):
+    """They fill a column that is missing with a default, so a renamed one would go unnoticed."""
+    pd = pytest.importorskip('pandas')
+    from quantum_pipeline.ml.convergence.features import compute_horizon_features
+    from quantum_pipeline.ml.energy.features import extract_features_at_fraction
+
+    table = pd.DataFrame(_rows(golden[1], 'a'))
+
+    convergence = compute_horizon_features(table, k=5).iloc[0]
+    assert convergence['steps_since_improvement_at_k5'] == 0
+    assert convergence['longest_plateau_first5'] == 2
+    assert convergence['energy_moving_std_5_at_k'] == pytest.approx(np.std(ENERGY_A[:5], ddof=1))
+    assert convergence['energy_delta_k5'] == -0.6
+    assert convergence['param_delta_norm_mean_k5'] == pytest.approx(np.mean(PARAM_A[1:5]))
+    assert (convergence['init_strategy_random'], convergence['num_qubits']) == (1, 4)
+    assert (convergence['optimizer'], convergence['basis_set']) == ('L-BFGS-B', 'sto3g')
+    assert (convergence['molecule_name'], convergence['converged']) == ('H2', 1)
+
+    energy = extract_features_at_fraction(table, 0.5).iloc[0]
+    assert (energy['final_energy'], energy['cumulative_min_energy']) == (-1.8, -1.5)
+    assert (energy['num_qubits'], energy['ansatz_reps']) == (4, 2)
+    assert energy['energy_delta_mean'] == -0.25
+
+
+def test_energy_relative_to_zero_is_zero(spark):
+    rows = _iter_rows('a', [0.0, 0.5], [0.0, 0.0], [None, 0.5], [None, 0.1])
+    df = mlf.build_iteration_features(_sources(spark, iter_rows=rows), _ids(spark, ('a',)), TODAY)
+
+    assert [r['normalized_energy'] for r in _rows(df, 'a')] == [0, 0]
+
+
 class _KeepOpen:
-    """Delegates to the shared session but ignores `stop()`, which `main` always calls."""
+    """Delegates to the shared session but only counts `stop()`, which `main` always calls."""
 
     def __init__(self, session):
         self._session = session
+        self.stops = 0
 
     def __getattr__(self, name):
         return getattr(self._session, name)
 
     def stop(self):
-        pass
+        self.stops += 1
 
 
-def test_main_gates_each_table_on_its_own_ids(spark, monkeypatch):
-    """Run 'a' is only missing from the summary, run 'b' only from the iteration table."""
+@pytest.mark.parametrize(
+    ('new_rows', 'new_summaries', 'expected'),
+    [
+        # 'a' has 6 steps but one summary row; 'b' has 1 step. No id is written to a table twice.
+        (['b'], ['a'], [('ml_iteration_features', ['b'], 1), ('ml_run_summary', ['a'], 1)]),
+        ([], ['a'], [('ml_run_summary', ['a'], 1)]),
+        ([], [], []),
+    ],
+)
+def test_main_gates_each_table_on_its_own_ids(
+    spark, monkeypatch, new_rows, new_summaries, expected
+):
     sources = _sources(spark)
+    session = _KeepOpen(spark)
     events, writes = [], []
 
     def fake_new_ids(_spark, _source_ids, target_table):
         events.append('ids')
-        return ['b'] if target_table.endswith('ml_iteration_features') else ['a']
+        return new_rows if target_table.endswith('ml_iteration_features') else new_summaries
 
     def fake_write(_spark, df, table_name, _partition_columns):
         events.append('write')
         ids = sorted({r['experiment_id'] for r in df.select('experiment_id').collect()})
         writes.append((table_name, ids, df.count()))
 
-    monkeypatch.setattr(mlf, 'create_spark_session', lambda _name: _KeepOpen(spark))
+    monkeypatch.setattr(mlf, 'create_spark_session', lambda _name: session)
     monkeypatch.setattr(mlf, 'load_source_tables', lambda _spark: sources)
     monkeypatch.setattr(mlf, 'get_new_experiment_ids', fake_new_ids)
     monkeypatch.setattr(mlf, 'write_incremental', fake_write)
 
     mlf.main()
 
-    # 'a' has 6 steps but one summary row; 'b' has 1 step. No id is written to a table twice.
-    assert writes == [('ml_iteration_features', ['b'], 1), ('ml_run_summary', ['a'], 1)]
+    assert writes == expected
     # both id lists are collected before the first write
-    assert events == ['ids', 'ids', 'write', 'write']
+    assert events == ['ids', 'ids'] + ['write'] * len(expected)
+    assert session.stops == 1
+
+
+@pytest.mark.parametrize('column', ['absent', 'null', 'set'])
+def test_geometry_scale_reaches_both_tables(spark, column):
+    """vqe_results has no such column before 3.2.0, and nulls in its older rows after."""
+    from pyspark.sql.functions import lit
+
+    sources = _sources(spark)
+    if column != 'absent':
+        scale = lit(1.25 if column == 'set' else None).cast('double')
+        sources['vqe_results'] = sources['vqe_results'].withColumn('geometry_scale', scale)
+
+    df = mlf.build_iteration_features(sources, _ids(spark), TODAY)
+    summary = mlf.build_run_summary(df, TODAY)
+
+    expected = {1.25 if column == 'set' else 1.0}
+    assert {r['geometry_scale'] for r in df.collect()} == expected
+    assert {r['geometry_scale'] for r in summary.collect()} == expected
+
+
+def test_append_adds_only_the_columns_the_table_lacks():
+    spark, frame = MagicMock(), MagicMock()
+    spark.catalog.tableExists.return_value = True
+    # the type of `seed` differs: Spark casts it on append, so the table must stay as it is
+    spark.table.return_value.columns = ['experiment_id', 'seed']
+    frame.dtypes = [('experiment_id', 'string'), ('seed', 'bigint'), ('geometry_scale', 'double')]
+
+    mlf.write_incremental(spark, frame, 'ml_run_summary', [])
+
+    table = f'{mlf.CATALOG_FQN}.ml_run_summary'
+    spark.sql.assert_called_once_with(f'ALTER TABLE {table} ADD COLUMN geometry_scale double')
+    writer = frame.write.format.return_value.option.return_value
+    writer.mode.assert_called_once_with('append')
+    writer.mode.return_value.saveAsTable.assert_called_once_with(table)

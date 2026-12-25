@@ -99,7 +99,8 @@ with PerformanceMonitor(enabled=True) as monitor:
 All metrics are prefixed with `qp_`. System metrics use `qp_sys_*`, VQE
 metrics use `qp_vqe_*`, batch metrics use `qp_batch_*`. Labels include
 `container_type`, `molecule_symbols`, `basis_set`, `optimizer`,
-`backend_type`, `stop_reason` (VQE metrics only), `tier`, and `lane`.
+`backend_type`, `stop_reason` and `geometry_scale` (VQE metrics only), `tier`,
+and `lane`.
 
 See `quantum_pipeline/monitoring/performance_monitor.py` for the full
 list and their types.

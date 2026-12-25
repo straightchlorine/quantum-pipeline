@@ -1,165 +1,182 @@
-"""Unit tests for VQEKafkaProducer initialization and security config."""
+"""The Kafka producer: what the client is given, the retries and the errors.
 
-from unittest.mock import Mock, patch
+Only the client of kafka-python and the calls to the registry are replaced.
+"""
+
+from unittest.mock import Mock, call, create_autospec, patch
 
 import pytest
+from kafka import KafkaProducer
+from kafka.errors import KafkaError, NoBrokersAvailable
 
 from quantum_pipeline.configs.module.producer import ProducerConfig
-from quantum_pipeline.configs.module.security import (
-    CertConfig,
-    SaslSslOpts,
-    SecurityConfig,
-)
 from quantum_pipeline.stream.kafka_interface import KafkaProducerError, VQEKafkaProducer
+
+MODULE = 'quantum_pipeline.stream.kafka_interface'
+OK = Mock(name='sent')
+LOST = Mock(name='lost', get=Mock(side_effect=KafkaError('broker gone')))
+
+
+@pytest.fixture(autouse=True)
+def client_class():
+    with patch(f'{MODULE}.KafkaProducer') as mock:
+        mock.return_value = create_autospec(KafkaProducer, instance=True)
+        yield mock
+
+
+@pytest.fixture(autouse=True)
+def sleep():
+    with patch(f'{MODULE}.sleep') as mock:
+        yield mock
 
 
 @pytest.fixture
-def mock_config() -> ProducerConfig:
-    mock_config = Mock(spec=ProducerConfig)
-    mock_config.servers = ['localhost:9092']
-    mock_config.topic = 'test_topic'
-    mock_config.retries = 3
-    mock_config.retry_delay = 1
-    mock_config.kafka_retries = 3
-    mock_config.acks = 'all'
-    mock_config.timeout = 10
-
-    mock_config.security = Mock(spec=SecurityConfig)
-    mock_config.security.ssl = False
-    mock_config.security.sasl_ssl = False
-    mock_config.security.ssl_check_hostname = True
-
-    mock_config.security.cert_config = Mock(CertConfig)
-    mock_config.security.cert_config.ssl_dir = '/path/to/certs'
-    mock_config.security.cert_config.ssl_cafile = 'ca.crt'
-    mock_config.security.cert_config.ssl_certfile = 'client.crt'
-    mock_config.security.cert_config.ssl_keyfile = 'client'
-    mock_config.security.cert_config.ssl_password = 'testpass'
-    mock_config.security.cert_config.ssl_crlfile = None
-    mock_config.security.cert_config.ssl_ciphers = None
-
-    mock_config.security.sasl_opts = Mock(SaslSslOpts)
-    mock_config.security.sasl_opts.sasl_mechanism = 'PLAIN'
-    mock_config.security.sasl_opts.sasl_plain_username = 'testuser'
-    mock_config.security.sasl_opts.sasl_plain_password = 'testpass'
-    mock_config.security.sasl_opts.sasl_kerberos_service_name = 'kerberos_name'
-    mock_config.security.sasl_opts.sasl_kerberos_domain_name = 'kerberos_name'
-
-    return mock_config
+def config():
+    return ProducerConfig.from_dict({'topic': 'results', 'retries': 3, 'retry_delay': 7})
 
 
-class TestVQEKafkaProducer:
-    def test_init_success(self, mock_config):
-        with patch('quantum_pipeline.stream.kafka_interface.VQEKafkaProducer') as mock_producer:
-            mock_producer(mock_config)
-            mock_producer.assert_called_once_with(mock_config)
-
-    def test_init_no_brokers(self, mock_config):
-        with (
-            patch(
-                'quantum_pipeline.stream.kafka_interface.VQEKafkaProducer',
-                side_effect=KafkaProducerError('No brokers available'),
-            ) as mock_producer,
-            pytest.raises(KafkaProducerError),
-        ):
-            mock_producer(mock_config)
-
-    def test_security_config_ssl(self, mock_config):
-        mock_config.security.ssl = True
-        mock_config.security.cert_config.ssl_cafile = 'ca.crt'
-        mock_config.security.cert_config.ssl_certfile = 'client.crt'
-        mock_config.security.cert_config.ssl_keyfile = 'client.key'
-
-        with patch('quantum_pipeline.stream.kafka_interface.VQEKafkaProducer') as mock_producer:
-            mock_producer(mock_config)
-            mock_producer.assert_called_once_with(mock_config)
-
-            producer_config = mock_producer.call_args[0][0]
-
-            assert producer_config.security.ssl
-            assert producer_config.security.cert_config.ssl_cafile == 'ca.crt'
-            assert producer_config.security.cert_config.ssl_certfile == 'client.crt'
-            assert producer_config.security.cert_config.ssl_keyfile == 'client.key'
-
-    def test_security_config_sasl_plain(self, mock_config):
-        mock_config.security.sasl_ssl = True
-        mock_config.security.sasl_opts.sasl_mechanism = 'PLAIN'
-        mock_config.security.sasl_opts.sasl_plain_username = 'testuser'
-        mock_config.security.sasl_opts.sasl_plain_password = 'testpass'
-
-        with patch('quantum_pipeline.stream.kafka_interface.VQEKafkaProducer') as mock_producer:
-            mock_producer(mock_config)
-            mock_producer.assert_called_once_with(mock_config)
-
-            producer_config = mock_producer.call_args[0][0]
-
-            assert producer_config.security.sasl_ssl
-            assert producer_config.security.sasl_opts.sasl_mechanism == 'PLAIN'
-            assert producer_config.security.sasl_opts.sasl_plain_username == 'testuser'
-            assert producer_config.security.sasl_opts.sasl_plain_password == 'testpass'
-
-    def test_invalid_sasl_config(self, mock_config):
-        """sasl_ssl with missing username/password must raise, not build a half-configured producer."""
-        mock_config.security.sasl_ssl = True
-        mock_config.security.sasl_opts.sasl_mechanism = 'PLAIN'
-        mock_config.security.sasl_opts.sasl_plain_username = None
-        mock_config.security.sasl_opts.sasl_plain_password = None
-
-        with pytest.raises(KafkaProducerError):
-            VQEKafkaProducer(mock_config)
+@pytest.fixture
+def producer(config, registry):
+    with patch(f'{MODULE}.SchemaRegistry', return_value=registry):
+        return VQEKafkaProducer(config)
 
 
-class TestProducerMessageLimits:
-    """The two kafka-python size ceilings a converged VQE result runs into.
+@pytest.fixture
+def client(producer):
+    producer.producer.send.return_value = OK
+    return producer.producer
 
-    kafka-python rejects a record larger than `max_request_size` (default 1 MiB) AND one
-    larger than `buffer_memory` (default 32 MiB) - producer/kafka.py raises
-    MessageSizeTooLargeError for either. A converged result is one row per energy
-    evaluation at ~2 KB per row, i.e. tens of MB, so raising only one of the two leaves the
-    send failing at the other.
-    """
 
-    KAFKA_PYTHON_MAX_REQUEST_SIZE = 1_048_576
-    KAFKA_PYTHON_BUFFER_MEMORY = 33_554_432
+class TestConnection:
+    def test_client_gets_the_settings(self, client_class):
+        settings = {
+            'servers': 'kafka:9092',
+            'kafka_retries': 4,
+            'acks': '1',
+            'max_request_size': 4096,
+            'buffer_memory': 8192,
+        }
 
-    @staticmethod
-    def _config() -> Mock:
-        config = Mock(spec=ProducerConfig)
-        config.servers = ['localhost:9092']
-        config.topic = 'experiment.vqe'
-        config.kafka_retries = 5
-        config.acks = 'all'
-        config.max_request_size = 134_217_728
-        config.buffer_memory = 134_217_728
-        return config
+        VQEKafkaProducer(ProducerConfig.from_dict(settings))
 
-    def test_limits_reach_kafka_producer(self):
-        """Both limits must arrive as producer kwargs, not just live on the config object."""
-        with (
-            patch('quantum_pipeline.stream.kafka_interface.KafkaProducer') as mock_kp,
-            patch('quantum_pipeline.stream.kafka_interface.KafkaSecurity') as mock_security,
-            patch('quantum_pipeline.stream.kafka_interface.SchemaRegistry'),
-            patch('quantum_pipeline.stream.kafka_interface.VQEDecoratedResultInterface'),
-        ):
-            mock_security.return_value.build_security_config.return_value = {}
-            VQEKafkaProducer(self._config())
+        given = client_class.call_args.kwargs
+        assert given.keys() <= KafkaProducer.DEFAULT_CONFIG.keys()
+        assert given.pop('value_serializer')(b'bytes') == b'bytes'
+        assert given == {
+            'bootstrap_servers': 'kafka:9092',
+            'retries': 4,
+            'acks': '1',
+            'max_request_size': 4096,
+            'buffer_memory': 8192,
+        }
 
-        kwargs = mock_kp.call_args.kwargs
-        assert kwargs['max_request_size'] == 134_217_728
-        assert kwargs['buffer_memory'] == 134_217_728
+    def test_client_gets_the_security_options(self, client_class):
+        security = {'ssl': True, 'cert_config': {'ssl_dir': 'certs'}}
 
-    def test_defaults_clear_the_kafka_python_ceilings(self):
+        VQEKafkaProducer(ProducerConfig.from_dict({'security': security}))
+
+        given = client_class.call_args.kwargs
+        assert (given['security_protocol'], given['ssl_cafile']) == ('SSL', 'certs/ca.crt')
+
+    def test_default_limits_let_a_long_run_through(self):
+        """A converged run is tens of MB; the client refuses it if either limit is too low."""
         config = ProducerConfig.from_dict({})
 
-        assert config.max_request_size > self.KAFKA_PYTHON_MAX_REQUEST_SIZE
-        assert config.buffer_memory > self.KAFKA_PYTHON_BUFFER_MEMORY
-        # A record must fit the buffer as well as the request, so the buffer cannot be smaller.
+        assert config.max_request_size > KafkaProducer.DEFAULT_CONFIG['max_request_size']
+        assert config.buffer_memory > KafkaProducer.DEFAULT_CONFIG['buffer_memory']
         assert config.buffer_memory >= config.max_request_size
 
-    def test_config_round_trips_through_dict(self):
-        config = ProducerConfig.from_dict({'max_request_size': 4096, 'buffer_memory': 8192})
+    @pytest.mark.parametrize(
+        ('error', 'message'),
+        [(NoBrokersAvailable(), 'No brokers available'), (OSError('no route'), 'no route')],
+    )
+    def test_client_that_cannot_start_is_an_error(self, client_class, config, error, message):
+        client_class.side_effect = error
 
-        assert config.max_request_size == 4096
-        assert config.buffer_memory == 8192
-        assert config.to_dict()['max_request_size'] == 4096
-        assert config.to_dict()['buffer_memory'] == 8192
+        with pytest.raises(KafkaProducerError, match=message):
+            VQEKafkaProducer(config)
+
+    def test_incomplete_login_is_an_error(self, client_class):
+        config = ProducerConfig.from_dict({'security': {'sasl_ssl': True}})
+
+        with pytest.raises(KafkaProducerError, match='SASL mechanism is required'):
+            VQEKafkaProducer(config)
+
+        client_class.assert_not_called()
+
+
+class TestSendResult:
+    def test_result_is_sent_and_flushed(self, producer, client, decorated_result):
+        producer.send_result(decorated_result)
+
+        (topic, message), _ = client.send.call_args
+        assert topic == 'results'
+        assert producer.serializer.from_avro_bytes(message).molecule_id == 3
+        OK.get.assert_called_with(timeout=10)
+        assert [name for name, _, _ in client.mock_calls if '.' not in name] == ['send', 'flush']
+
+    def test_lost_message_is_sent_again(self, producer, client, sleep, decorated_result):
+        client.send.side_effect = [LOST, LOST, OK]
+
+        producer.send_result(decorated_result)
+
+        assert client.send.call_count == 3
+        assert len({args for args, _ in client.send.call_args_list}) == 1
+        assert sleep.call_args_list == [call(7), call(7)]
+
+    def test_gives_up_after_the_last_try(self, producer, client, sleep, decorated_result):
+        client.send.return_value = LOST
+
+        with pytest.raises(KafkaProducerError, match=r'Failed after 3 retries: .*broker gone'):
+            producer.send_result(decorated_result)
+
+        assert (client.send.call_count, sleep.call_count) == (3, 2)
+        client.flush.assert_not_called()
+
+    def test_other_errors_are_not_tried_again(self, producer, client, decorated_result):
+        client.send.side_effect = TypeError('not bytes')
+
+        with pytest.raises(KafkaProducerError, match='not bytes'):
+            producer.send_result(decorated_result)
+
+        client.send.assert_called_once()
+
+    def test_failed_flush_is_an_error(self, producer, client, decorated_result):
+        client.flush.side_effect = KafkaError('timed out')
+
+        with pytest.raises(KafkaProducerError, match='timed out'):
+            producer.send_result(decorated_result)
+
+    def test_nothing_is_sent_without_the_registry(
+        self, producer, client, registry, decorated_result
+    ):
+        with (
+            patch.object(registry, 'publish_schema', return_value=False),
+            pytest.raises(KafkaProducerError, match=r'Schema Registry .* is unreachable'),
+        ):
+            producer.send_result(decorated_result)
+
+        client.send.assert_not_called()
+
+    def test_needs_a_client(self, producer, decorated_result):
+        producer.producer = None
+
+        with pytest.raises(KafkaProducerError, match='not initialized'):
+            producer.send_result(decorated_result)
+
+        producer.close()  # nothing to close, no error
+
+
+class TestClose:
+    def test_with_block_closes_the_client_also_after_an_error(self, producer, client):
+        with pytest.raises(RuntimeError, match='run failed'), producer as entered:
+            assert entered is producer
+            raise RuntimeError('run failed')
+
+        client.close.assert_called_once_with()
+
+    def test_failed_close_is_an_error(self, producer, client):
+        client.close.side_effect = OSError('socket')
+
+        with pytest.raises(KafkaProducerError, match='socket'):
+            producer.close()

@@ -80,18 +80,21 @@ def generate_synthetic_trajectories(
         from the None the solver records),
         energy_moving_avg_5, energy_moving_std_5 (NaN on step 1), cumulative_min_energy,
         steps_since_improvement, is_new_minimum, parameter_delta_norm (NaN on step 1),
-        mean_param_delta_norm, converged.
+        converged.
+
+    Raises:
+        ValueError: If `molecules` is empty.
 
     Where this frame differs from the real table `ml_iteration_features`: `converged` and
     `is_new_minimum` are int 0/1 here and boolean there, which `compute_horizon_features`
-    absorbs with `int()` and `== 0`. `mean_param_delta_norm` is not a column of that table
-    at all (`ml_run_summary` has it, as a run-level mean). The comments at the lines that
-    fill these columns have the detail.
+    absorbs with `int()` and `== 0`.
     """
     rng = np.random.default_rng(seed)
 
     if molecules is None:
         molecules = default_molecules()
+    if not molecules:
+        raise ValueError('molecules must not be empty')
 
     init_strategies = ['random', 'hf']
 
@@ -166,9 +169,8 @@ def generate_synthetic_trajectories(
 
             for step, e in enumerate(descent.energies, start=FIRST_ITERATION):
                 # None on step 1, as `VQESolver.compute_energy` records it: there is no
-                # previous parameter vector to measure from. `astype(float)` in
-                # `compute_horizon_features` turns it into NaN, which `np.mean` then
-                # propagates into `param_delta_norm_mean_k{k}`.
+                # previous parameter vector to measure from. `compute_horizon_features`
+                # leaves it out of the mean.
                 param_delta = (
                     None if step == FIRST_ITERATION else param_deltas[step - FIRST_ITERATION]
                 )
@@ -218,31 +220,10 @@ def generate_synthetic_trajectories(
                         'is_new_minimum': is_new_min,
                         'parameter_delta_norm': param_delta,
                         'converged': int(converged),
-                        # Placeholder, overwritten below once the run's rows exist.
-                        # Two tests read this column:
-                        # `test_required_columns_present` and
-                        # `test_mean_param_delta_norm_constant_per_run`
-                        # (tests/ml/test_convergence_predictor.py).
-                        # `test_run_level_features_present` also names it, but
-                        # only checks that the `compute_horizon_features` output
-                        # has a column of that name, so it never reads this one.
-                        'mean_param_delta_norm': 0.0,
                     }
                 )
 
                 prev_energy = e
-
-            # Whole-run mean written onto every row, so at any horizon K < n_iter it would
-            # leak steps after K if a feature read it. `compute_horizon_features` does
-            # not: it recomputes the mean from `parameter_delta_norm` within the horizon.
-            # Skips the null on step 1, like Spark's `avg`.
-            # --
-            # The real `ml_iteration_features` has no such column (it carries the
-            # cumulative `mean_param_change`; the run-level mean `mean_param_delta_norm`
-            # is in `ml_run_summary`).
-            mean_pdelta = float(np.mean(param_deltas[1:])) if len(param_deltas) > 1 else 0.0
-            for row in run_rows:
-                row['mean_param_delta_norm'] = mean_pdelta
 
             all_rows.extend(run_rows)
 

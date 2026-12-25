@@ -1,18 +1,7 @@
-"""Tests for quantum_incremental_processing.py - Spark extraction logic.
-
-Covers new and fixed fields added in QUA-18:
-- molecule_name derived from atom symbols
-- init_strategy / ansatz_name in ansatz_info and vqe_results
-- seed / nuclear_repulsion_energy / success / nfev / nit in vqe_results
-- posexplode-based parameter_index in iteration_parameters
-- deduplication of vqe_iterations on (experiment_id, iteration_step)
-- collision-free positional child ids, in-batch dedup of redelivered records
-- exact_estimator and performance_start / performance_end extraction
-- schema-independent experiment_id
-"""
+"""The Spark job that turns raw experiment records into the feature tables."""
 
 import json
-import os
+import re
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -23,708 +12,436 @@ import pytest
 from quantum_pipeline.stream.serialization.interfaces.vqe import VQEDecoratedResultInterface
 
 # docker/airflow is on the path so `common.*` resolves like it does in the Airflow container
-_AIRFLOW_DIR = Path(__file__).parent.parent.parent / 'docker' / 'airflow'
+_AIRFLOW_DIR = Path(__file__).parents[2] / 'docker' / 'airflow'
 sys.path.insert(0, str(_AIRFLOW_DIR))
 sys.path.insert(0, str(_AIRFLOW_DIR / 'scripts'))
 
 from common.raw_schema import RAW_SCHEMA, avro_reader_schema  # noqa: E402
 from quantum_incremental_processing import (  # noqa: E402
     _match_table_types,
+    add_metadata_columns,
     get_table_configs,
     identify_new_records,
+    list_available_topics,
     read_experiments_by_topic,
     transform_quantum_data,
 )
 
-
-def _tables(df):
-    """The feature tables of one transform call, keyed by table name."""
-    return transform_quantum_data(df).tables
+# the Avro files have int where the raw schema has bigint
+AVRO_SCHEMA = RAW_SCHEMA.replace('bigint', 'int')
 
 
-def _java_17_available() -> bool:
-    """Return True if Java 17+ is available (required by the installed PySpark)."""
-    import subprocess
-
-    try:
-        result = subprocess.run(
-            ['java', '-version'],  # noqa: S607
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        output = result.stderr + result.stdout
-        # Java 17 reports "17.", Java 11 reports "11."
-        for major in range(17, 30):
-            if f'version "{major}.' in output or f'version "{major}"' in output:
-                return True
-        return False
-    except Exception:
-        return False
-
-
-_SPARK_AVAILABLE = _java_17_available()
-pytestmark = pytest.mark.skipif(
-    not _SPARK_AVAILABLE,
-    reason='Spark unavailable in this environment (requires Java 17+)',
-)
-
-
-@pytest.fixture(scope='session')
-def spark():
-    """Session-scoped SparkSession for all Spark extraction tests."""
-    from pyspark.sql import SparkSession
-
-    os.environ.setdefault('PYSPARK_PYTHON', sys.executable)
-
-    session = (
-        SparkSession.builder.master('local[1]')
-        .appName('test_spark_extraction')
-        .config('spark.sql.shuffle.partitions', '2')
-        .config('spark.ui.enabled', 'false')
-        .getOrCreate()
-    )
-    session.sparkContext.setLogLevel('ERROR')
-    yield session
-    session.stop()
-
-
-def _build_schema():
-    """Spark schema matching the VQEDecoratedResult Avro structure."""
-    from pyspark.sql.types import (
-        ArrayType,
-        BooleanType,
-        DoubleType,
-        IntegerType,
-        StringType,
-        StructField,
-        StructType,
-    )
-
-    return StructType(
-        [
-            StructField('molecule_id', IntegerType(), False),
-            StructField('basis_set', StringType(), False),
-            StructField('hamiltonian_time', DoubleType(), False),
-            StructField('mapping_time', DoubleType(), False),
-            StructField('vqe_time', DoubleType(), False),
-            StructField('total_time', DoubleType(), False),
-            StructField('performance_start', StringType(), True),
-            StructField('performance_end', StringType(), True),
-            StructField(
-                'molecule',
-                StructType(
-                    [
-                        StructField(
-                            'molecule_data',
-                            StructType(
-                                [
-                                    StructField('symbols', ArrayType(StringType()), False),
-                                    StructField(
-                                        'coords', ArrayType(ArrayType(DoubleType())), False
-                                    ),
-                                    StructField('multiplicity', IntegerType(), False),
-                                    StructField('charge', IntegerType(), False),
-                                    StructField('units', StringType(), False),
-                                    StructField('masses', ArrayType(DoubleType()), True),
-                                ]
-                            ),
-                        )
-                    ]
-                ),
-            ),
-            StructField(
-                'vqe_result',
-                StructType(
-                    [
-                        StructField(
-                            'initial_data',
-                            StructType(
-                                [
-                                    StructField('backend', StringType(), False),
-                                    StructField('num_qubits', IntegerType(), False),
-                                    StructField(
-                                        'hamiltonian',
-                                        ArrayType(
-                                            StructType(
-                                                [
-                                                    StructField('label', StringType()),
-                                                    StructField(
-                                                        'coefficients',
-                                                        StructType(
-                                                            [
-                                                                StructField('real', DoubleType()),
-                                                                StructField(
-                                                                    'imaginary', DoubleType()
-                                                                ),
-                                                            ]
-                                                        ),
-                                                    ),
-                                                ]
-                                            )
-                                        ),
-                                    ),
-                                    StructField('num_parameters', IntegerType()),
-                                    StructField('initial_parameters', ArrayType(DoubleType())),
-                                    StructField('optimizer', StringType()),
-                                    StructField('ansatz', StringType()),
-                                    StructField('noise_backend', StringType()),
-                                    StructField('default_shots', IntegerType()),
-                                    StructField('ansatz_reps', IntegerType()),
-                                    StructField('init_strategy', StringType(), True),
-                                    StructField('seed', IntegerType(), True),
-                                    StructField('ansatz_name', StringType(), True),
-                                    StructField('exact_estimator', BooleanType(), True),
-                                ]
-                            ),
-                        ),
-                        StructField(
-                            'iteration_list',
-                            ArrayType(
-                                StructType(
-                                    [
-                                        StructField('iteration', IntegerType()),
-                                        StructField('parameters', ArrayType(DoubleType())),
-                                        StructField('result', DoubleType()),
-                                        StructField('std', DoubleType()),
-                                        StructField('energy_delta', DoubleType(), True),
-                                        StructField('parameter_delta_norm', DoubleType(), True),
-                                        StructField('cumulative_min_energy', DoubleType(), True),
-                                    ]
-                                )
-                            ),
-                        ),
-                        StructField('minimum', DoubleType()),
-                        StructField('optimal_parameters', ArrayType(DoubleType())),
-                        StructField('maxcv', DoubleType(), True),
-                        StructField('minimization_time', DoubleType()),
-                        StructField('nuclear_repulsion_energy', DoubleType(), True),
-                        StructField('success', BooleanType(), True),
-                        StructField('nfev', IntegerType(), True),
-                        StructField('nit', IntegerType(), True),
-                        StructField('core_energy', DoubleType(), True),
-                    ]
-                ),
-            ),
-        ]
-    )
-
-
-def _record(initial=None, result=None, **top_level):
-    """One raw experiment record; `initial` / `result` patch `initial_data` / `vqe_result`."""
-    record = {
-        'molecule_id': 0,
-        'basis_set': 'sto-3g',
+def _record(initial=None, result=None, molecule=None, **top_level):
+    """One raw record; `initial`, `result` and `molecule` change fields of the nested parts."""
+    return {
+        'molecule_id': 3,
+        'basis_set': 'sto3g',
         'hamiltonian_time': 1.0,
         'mapping_time': 0.5,
         'vqe_time': 10.0,
-        'total_time': 11.5,
-        'performance_start': None,
-        'performance_end': None,
+        'total_time': 11.75,
+        'performance_start': '{"container_type": "gpu1", "timestamp": "10:00"}',
+        'performance_end': '{"timestamp": "10:05"}',
+        'geometry_scale': 1.25,
         'molecule': {
             'molecule_data': {
-                'symbols': ['H', 'H'],
-                'coords': [[0.0, 0.0, 0.0], [0.0, 0.0, 0.735]],
+                'symbols': ['Li', 'H'],
+                'coords': [[0.0, 0.0, 0.0], [0.0, 0.0, 1.5]],
                 'multiplicity': 1,
                 'charge': 0,
                 'units': 'angstrom',
-                'masses': None,
+                'masses': [6.94, 1.008],
+                **(molecule or {}),
             }
         },
         'vqe_result': {
             'initial_data': {
-                'backend': 'qasm_simulator',
+                'backend': 'aer_simulator',
                 'num_qubits': 4,
-                'hamiltonian': [{'label': 'II', 'coefficients': {'real': -1.0, 'imaginary': 0.0}}],
-                'num_parameters': 4,
-                'initial_parameters': [0.1, 0.2, 0.3, 0.4],
+                'hamiltonian': [
+                    {'label': 'II', 'coefficients': {'real': -1.0, 'imaginary': 0.25}},
+                    {'label': 'ZI', 'coefficients': {'real': 0.5, 'imaginary': 0.0}},
+                ],
+                'num_parameters': 2,
+                'initial_parameters': [0.1, 0.2],
                 'optimizer': 'L-BFGS-B',
                 'ansatz': 'OPENQASM 3.0;',
-                'noise_backend': 'none',
+                'noise_backend': 'undef',
                 'default_shots': 1024,
-                'ansatz_reps': 1,
+                'ansatz_reps': 2,
                 'init_strategy': 'hf',
                 'seed': 42,
-                'ansatz_name': 'EfficientSU2',
-                'exact_estimator': False,
+                'ansatz_name': 'RealAmplitudes',
+                'exact_estimator': True,
+                **(initial or {}),
             },
             'iteration_list': [
                 {
-                    'iteration': 0,
-                    'parameters': [0.1, 0.2, 0.3, 0.4],
+                    'iteration': 1,
+                    'parameters': [0.1, 0.2],
                     'result': -1.1,
-                    'std': 0.01,
+                    'std': 0.02,
                     'energy_delta': None,
                     'parameter_delta_norm': None,
                     'cumulative_min_energy': -1.1,
                 },
                 {
-                    'iteration': 1,
-                    'parameters': [0.15, 0.25, 0.35, 0.45],
+                    'iteration': 2,
+                    'parameters': [0.15, 0.25],
                     'result': -1.15,
                     'std': 0.01,
                     'energy_delta': -0.05,
-                    'parameter_delta_norm': 0.1,
+                    'parameter_delta_norm': 0.07,
                     'cumulative_min_energy': -1.15,
                 },
             ],
             'minimum': -1.15,
-            'optimal_parameters': [0.15, 0.25, 0.35, 0.45],
-            'maxcv': None,
-            'minimization_time': 10.0,
-            'nuclear_repulsion_energy': 0.715,
+            'optimal_parameters': [0.16, 0.26],
+            'maxcv': 0.001,
+            'minimization_time': 9.5,
+            'nuclear_repulsion_energy': 0.75,
             'success': True,
             'nfev': 20,
-            'nit': 2,
-            'core_energy': None,
+            'nit': 3,
+            'core_energy': -7.75,
+            **(result or {}),
         },
+        **top_level,
     }
-    record['vqe_result']['initial_data'].update(initial or {})
-    record['vqe_result'].update(result or {})
-    record.update(top_level)
-    return record
 
 
-def _frame(spark, *records):
-    return spark.createDataFrame(list(records), schema=_build_schema())
+def _frame(spark, *records, schema=AVRO_SCHEMA):
+    return spark.createDataFrame(list(records), schema=schema)
 
 
-def _experiment_id(spark, **record_kwargs):
-    df = _frame(spark, _record(**record_kwargs))
-    return _tables(df)['vqe_results'].select('experiment_id').first()['experiment_id']
+def _tables(df):
+    return transform_quantum_data(df).tables
 
 
-@pytest.fixture(scope='session')
-def sample_df(spark):
-    """Minimal Spark DataFrame matching the VQEDecoratedResult Avro structure."""
-    return _frame(spark, _record())
+def _ids(df):
+    """The experiment ids of the raw records, one per record."""
+    return [row[0] for row in add_metadata_columns(df, '')[0].select('experiment_id').collect()]
 
 
 @pytest.fixture(scope='session')
-def transformed(sample_df):
-    return _tables(sample_df)
+def transformed(spark):
+    return _tables(_frame(spark, _record()))
 
 
-class TestMoleculeName:
-    def test_molecule_name_column_present(self, transformed):
-        assert 'molecule_name' in transformed['molecules'].columns
-
-    def test_molecule_name_derived_from_symbols(self, transformed):
-        row = transformed['molecules'].select('molecule_name').first()
-        assert row['molecule_name'] == 'HH'
-
-
-class TestAnsatzInfo:
-    def test_init_strategy_column_present(self, transformed):
-        assert 'init_strategy' in transformed['ansatz_info'].columns
-
-    def test_ansatz_name_column_present(self, transformed):
-        assert 'ansatz_name' in transformed['ansatz_info'].columns
-
-    def test_init_strategy_value(self, transformed):
-        row = transformed['ansatz_info'].select('init_strategy').first()
-        assert row['init_strategy'] == 'hf'
-
-    def test_ansatz_name_value(self, transformed):
-        row = transformed['ansatz_info'].select('ansatz_name').first()
-        assert row['ansatz_name'] == 'EfficientSU2'
-
-    def test_init_strategy_defaults_to_random(self, spark):
-        """Null init_strategy should fall back to 'random'."""
-        df = _frame(spark, _record(initial={'init_strategy': None}))
-        row = _tables(df)['ansatz_info'].select('init_strategy').first()
-        assert row['init_strategy'] == 'random'
-
-    def test_ansatz_name_defaults_to_efficient_su2(self, spark):
-        """Null ansatz_name should fall back to 'EfficientSU2'."""
-        df = _frame(spark, _record(initial={'ansatz_name': None}))
-        row = _tables(df)['ansatz_info'].select('ansatz_name').first()
-        assert row['ansatz_name'] == 'EfficientSU2'
-
-
-class TestVQEResults:
-    def test_new_columns_present(self, transformed):
-        cols = transformed['vqe_results'].columns
-        for expected in [
-            'init_strategy',
-            'seed',
-            'ansatz_name',
-            'nuclear_repulsion_energy',
-            'core_energy',
-            'total_energy',
-            'success',
-            'nfev',
-            'nit',
-        ]:
-            assert expected in cols, f"'{expected}' missing from vqe_results"
-
-    def test_total_energy_adds_both_constants(self, spark):
-        frame = _frame(spark, _record(result={'core_energy': -7.8}))
-        row = _tables(frame)['vqe_results'].first()
-        assert row['total_energy'] == pytest.approx(-1.15 + 0.715 - 7.8, abs=1e-9)
-
-    def test_total_energy_without_core_energy(self, transformed):
-        row = transformed['vqe_results'].select('total_energy').first()
-        assert row['total_energy'] == pytest.approx(-0.435, abs=1e-9)
-
-    def test_nuclear_repulsion_energy_value(self, transformed):
-        row = transformed['vqe_results'].select('nuclear_repulsion_energy').first()
-        assert abs(row['nuclear_repulsion_energy'] - 0.715) < 1e-9
-
-    def test_success_value(self, transformed):
-        row = transformed['vqe_results'].select('success').first()
-        assert row['success'] is True
-
-    def test_nfev_value(self, transformed):
-        row = transformed['vqe_results'].select('nfev').first()
-        assert row['nfev'] == 20
-
-    def test_nit_value(self, transformed):
-        row = transformed['vqe_results'].select('nit').first()
-        assert row['nit'] == 2
-
-    def test_seed_value(self, transformed):
-        row = transformed['vqe_results'].select('seed').first()
-        assert row['seed'] == 42
-
-    def test_null_ml_fields_handled(self, spark, sample_df):
-        """Nulls in nuclear_repulsion_energy/success/nfev/nit should not crash."""
-        from pyspark.sql.functions import col, lit
-
-        df_nulls = sample_df.withColumn(
-            'vqe_result',
-            col('vqe_result')
-            .withField('nuclear_repulsion_energy', lit(None).cast('double'))
-            .withField('success', lit(None).cast('boolean'))
-            .withField('nfev', lit(None).cast('int'))
-            .withField('nit', lit(None).cast('int')),
-        )
-        result = _tables(df_nulls)
-        row = (
-            result['vqe_results']
-            .select('nuclear_repulsion_energy', 'success', 'nfev', 'nit')
-            .first()
-        )
-        assert row['nuclear_repulsion_energy'] is None
-        assert row['success'] is None
-        assert row['nfev'] is None
-        assert row['nit'] is None
-
-
-class TestIterationParametersPosexplode:
-    def test_parameter_index_is_positional(self, transformed):
-        """parameter_index must be the actual array position, not a hash."""
-        rows = (
-            transformed['iteration_parameters']
-            .filter('iteration_step = 0')
-            .orderBy('parameter_index')
-            .select('parameter_index', 'parameter_value')
-            .collect()
-        )
-        assert len(rows) == 4
-        for expected_idx, row in enumerate(rows):
-            assert row['parameter_index'] == expected_idx, (
-                f'Expected parameter_index={expected_idx}, got {row["parameter_index"]}'
-            )
-
-    def test_parameter_values_match_source(self, transformed):
-        """Extracted parameter values must match the source iteration parameters."""
-        rows = (
-            transformed['iteration_parameters']
-            .filter('iteration_step = 0')
-            .orderBy('parameter_index')
-            .select('parameter_value')
-            .collect()
-        )
-        expected = [0.1, 0.2, 0.3, 0.4]
-        for row, exp in zip(rows, expected, strict=True):
-            assert abs(row['parameter_value'] - exp) < 1e-9
-
-    def test_parameter_id_is_iteration_id_plus_position(self, transformed):
-        """parameter_id is `<iteration_id>_p<position>`, built from plain strings."""
-        rows = (
-            transformed['iteration_parameters']
-            .filter('iteration_step = 0')
-            .orderBy('parameter_index')
-            .select('experiment_id', 'iteration_id', 'parameter_id', 'parameter_index')
-            .collect()
-        )
-        for row in rows:
-            assert row['iteration_id'] == f'{row["experiment_id"]}_iter_0'
-            assert row['parameter_id'] == f'{row["iteration_id"]}_p{row["parameter_index"]}'
-
-
-class TestVQEIterationsDeduplication:
-    def test_no_duplicate_iteration_steps(self, transformed):
-        """Each (experiment_id, iteration_step) pair must be unique."""
-        from pyspark.sql.functions import count
-
-        df = transformed['vqe_iterations']
-        dup_count = (
-            df.groupBy('experiment_id', 'iteration_step')
-            .agg(count('*').alias('cnt'))
-            .filter('cnt > 1')
-            .count()
-        )
-        assert dup_count == 0, f'Found {dup_count} duplicate (experiment_id, iteration_step) pairs'
-
-    def test_correct_iteration_count(self, transformed):
-        """Should have exactly 2 distinct iterations for the test record."""
-        count = transformed['vqe_iterations'].count()
-        assert count == 2
-
-
-class TestDeterministicExperimentId:
-    """experiment_id must be a deterministic hash of the experiment identity.
-
-    Regression for the CRITICAL uuid4 bug: a random per-row experiment_id defeats
-    the dedup in identify_new_records (the same record gets a fresh id every run),
-    so each daily run re-appends the whole dataset. The id must be stable across
-    re-processing of the same record, and distinct across genuinely different runs.
-    """
-
-    def test_experiment_id_is_deterministic_across_runs(self, sample_df):
-        """Re-processing the same record yields the same experiment_id (dedup can match)."""
-        first = _tables(sample_df)['vqe_results'].select('experiment_id').first()
-        second = _tables(sample_df)['vqe_results'].select('experiment_id').first()
-        assert first['experiment_id'] == second['experiment_id']
-
-    def test_experiment_id_is_sha256_not_uuid(self, transformed):
-        """The id is a 64-char hex sha256 digest, not a random uuid4 (36 chars, dashed)."""
-        exp_id = transformed['vqe_results'].select('experiment_id').first()['experiment_id']
-        assert len(exp_id) == 64
-        assert '-' not in exp_id
-        assert all(c in '0123456789abcdef' for c in exp_id)
-
-    def test_distinct_seed_yields_distinct_experiment_id(self, spark):
-        """A different seed is a different experiment -> different id (no false dedup)."""
-        assert _experiment_id(spark) != _experiment_id(spark, initial={'seed': 99})
-
-    def test_distinct_basis_yields_distinct_experiment_id(self, spark):
-        """A different basis set is a different experiment -> different id."""
-        assert _experiment_id(spark) != _experiment_id(spark, basis_set='cc-pvdz')
-
-    def test_distinct_exact_estimator_yields_distinct_experiment_id(self, spark):
-        assert _experiment_id(spark) != _experiment_id(spark, initial={'exact_estimator': True})
-
-    def test_hamiltonian_is_part_of_the_identity(self, spark):
-        other = [{'label': 'II', 'coefficients': {'real': -2.0, 'imaginary': 0.0}}]
-        assert _experiment_id(spark) != _experiment_id(spark, initial={'hamiltonian': other})
-
-    def test_distinct_performance_start_yields_distinct_experiment_id(self, spark):
-        """The snapshot taken at the start of a run tells monitored runs apart."""
-        first = _experiment_id(spark, performance_start='{"timestamp": "2026-10-01T10:00:00"}')
-        later = _experiment_id(spark, performance_start='{"timestamp": "2026-10-02T10:00:00"}')
-        assert first != later
-        assert first != _experiment_id(spark)
-
-    def test_same_performance_start_yields_same_experiment_id(self, spark):
-        snapshot = '{"timestamp": "2026-10-01T10:00:00"}'
-        assert _experiment_id(spark, performance_start=snapshot) == _experiment_id(
-            spark, performance_start=snapshot
-        )
-
-    def test_results_are_not_part_of_the_identity(self, spark):
-        """A rerun with the same inputs but other results keeps the id (first run wins)."""
-        other = _experiment_id(spark, result={'minimum': -0.5, 'nfev': 99}, total_time=99.0)
-        assert _experiment_id(spark) == other
-
-    def test_id_is_the_same_from_json(self, spark, sample_df):
-        """The raw schema has long where the Avro record has int; same id."""
-        import json
-
-        raw = json.dumps(_record())
-        json_df = spark.read.schema(RAW_SCHEMA).json(spark.sparkContext.parallelize([raw]))
-        assert json_df.schema != sample_df.schema
-
-        json_id = _tables(json_df)['vqe_results'].select('experiment_id').first()['experiment_id']
-        assert json_id == _experiment_id(spark)
-
-    def test_id_ignores_the_sign_of_zero(self, spark):
-        """Avro keeps -0.0, but Spark reads a JSON `-0` as 0.0; both must hash the same."""
-        import json
-        import re
-
-        negative = {
-            'hamiltonian': [{'label': 'II', 'coefficients': {'real': -1.0, 'imaginary': -0.0}}],
-            'initial_parameters': [-0.0, 0.2, 0.3, 0.4],
+RUN = {'molecule_id': 3, 'basis_set': 'sto3g'}
+SETUP = {**RUN, 'backend': 'aer_simulator', 'num_qubits': 4}
+STEPS = [
+    {**SETUP, 'iteration_id': 'ID_iter_1', 'iteration_step': 1},
+    {**SETUP, 'iteration_id': 'ID_iter_2', 'iteration_step': 2},
+]
+EXPECTED = {
+    'molecules': [
+        {
+            'molecule_id': 3,
+            'atom_symbols': ['Li', 'H'],
+            'molecule_name': 'LiH',
+            'coordinates': [[0.0, 0.0, 0.0], [0.0, 0.0, 1.5]],
+            'multiplicity': 1,
+            'charge': 0,
+            'coordinate_units': 'angstrom',
+            'atomic_masses': [6.94, 1.008],
         }
-        record = _record(initial=negative)
-        record['molecule']['molecule_data']['coords'] = [[-0.0, 0.0, 0.0], [0.0, 0.0, 0.735]]
-        record['molecule']['molecule_data']['masses'] = [-0.0, 1.0]
+    ],
+    'ansatz_info': [
+        {
+            **RUN,
+            'ansatz': 'OPENQASM 3.0;',
+            'ansatz_reps': 2,
+            'ansatz_name': 'RealAmplitudes',
+            'init_strategy': 'hf',
+        }
+    ],
+    'performance_metrics': [
+        {
+            **RUN,
+            'hamiltonian_time': 1.0,
+            'mapping_time': 0.5,
+            'vqe_time': 10.0,
+            'total_time': 11.75,
+            'minimization_time': 9.5,
+            'computed_total_time': 11.5,
+            'performance_start': '{"container_type": "gpu1", "timestamp": "10:00"}',
+            'performance_end': '{"timestamp": "10:05"}',
+            'container_type': 'gpu1',
+        }
+    ],
+    'vqe_results': [
+        {
+            **SETUP,
+            'container_type': 'gpu1',
+            'optimizer': 'L-BFGS-B',
+            'noise_backend': 'undef',
+            'default_shots': 1024,
+            'exact_estimator': True,
+            'ansatz_reps': 2,
+            'ansatz_name': 'RealAmplitudes',
+            'init_strategy': 'hf',
+            'seed': 42,
+            'geometry_scale': 1.25,
+            'minimum_energy': -1.15,
+            'total_energy': pytest.approx(-1.15 + 0.75 - 7.75),
+            'maxcv': 0.001,
+            'nuclear_repulsion_energy': 0.75,
+            'core_energy': -7.75,
+            'success': True,
+            'nfev': 20,
+            'nit': 3,
+            'total_iterations': 2,
+        }
+    ],
+    'initial_parameters': [
+        {**SETUP, 'parameter_id': 'ID_init_0', 'parameter_index': 0, 'initial_parameter_value': 0.1},
+        {**SETUP, 'parameter_id': 'ID_init_1', 'parameter_index': 1, 'initial_parameter_value': 0.2},
+    ],
+    'optimal_parameters': [
+        {**SETUP, 'parameter_id': 'ID_opt_0', 'parameter_index': 0, 'optimal_parameter_value': 0.16},
+        {**SETUP, 'parameter_id': 'ID_opt_1', 'parameter_index': 1, 'optimal_parameter_value': 0.26},
+    ],
+    'vqe_iterations': [
+        {
+            **STEPS[0],
+            'iteration_energy': -1.1,
+            'energy_std_dev': 0.02,
+            'energy_delta': None,
+            'parameter_delta_norm': None,
+            'cumulative_min_energy': -1.1,
+        },
+        {
+            **STEPS[1],
+            'iteration_energy': -1.15,
+            'energy_std_dev': 0.01,
+            'energy_delta': -0.05,
+            'parameter_delta_norm': 0.07,
+            'cumulative_min_energy': -1.15,
+        },
+    ],
+    'iteration_parameters': [
+        {**step, 'parameter_id': f'{step["iteration_id"]}_p{i}', 'parameter_index': i, 'parameter_value': value}
+        for step, values in zip(STEPS, ([0.1, 0.2], [0.15, 0.25]), strict=True)
+        for i, value in enumerate(values)
+    ],
+    'hamiltonian_terms': [
+        {
+            **RUN,
+            'backend': 'aer_simulator',
+            'term_id': f'ID_term_{i}',
+            'term_index': i,
+            'term_label': label,
+            'coeff_real': real,
+            'coeff_imag': imaginary,
+        }
+        for i, (label, real, imaginary) in enumerate([('II', -1.0, 0.25), ('ZI', 0.5, 0.0)])
+    ],
+}  # fmt: skip
 
-        avro_id = (
-            _tables(_frame(spark, record))['vqe_results']
-            .select('experiment_id')
-            .first()['experiment_id']
-        )
-        raw = re.sub(r'-0\.0(?![0-9])', '-0', json.dumps(record))
-        json_df = spark.read.schema(RAW_SCHEMA).json(spark.sparkContext.parallelize([raw]))
-        json_id = _tables(json_df)['vqe_results'].select('experiment_id').first()['experiment_id']
 
-        assert json_id == avro_id
+class TestTables:
+    @pytest.mark.parametrize('name', EXPECTED)
+    def test_every_value_of_every_row(self, transformed, name):
+        """The id of the experiment, a hash, reads as ID here."""
+        rows = [row.asDict() for row in transformed[name].collect()]
 
-    def test_child_tables_share_the_same_experiment_id(self, transformed):
-        """The deterministic id propagates unchanged to every child table."""
-        vqe_id = transformed['vqe_results'].select('experiment_id').first()['experiment_id']
-        for table in ('molecules', 'ansatz_info', 'performance_metrics', 'vqe_iterations'):
-            row = transformed[table].select('experiment_id').first()
-            assert row['experiment_id'] == vqe_id, f'{table} experiment_id diverged'
-
-
-def _distinct(df, column):
-    return df.select(column).distinct().count()
-
-
-class TestChildTableIds:
-    """Child ids are plain `<experiment_id>_<kind>_<position>` strings, unique within a run."""
-
-    @pytest.fixture(scope='class')
-    def zero_parameters(self, spark):
-        zeros = [0.0] * 4
-        df = _frame(
-            spark,
-            _record(
-                initial={'initial_parameters': zeros},
-                result={'optimal_parameters': zeros},
-            ),
-        )
-        return _tables(df)
-
-    @pytest.mark.parametrize(
-        ('table', 'kind'), [('initial_parameters', 'init'), ('optimal_parameters', 'opt')]
-    )
-    def test_equal_values_still_get_unique_ids(self, zero_parameters, table, kind):
-        rows = zero_parameters[table].orderBy('parameter_index').collect()
-        assert [r['parameter_index'] for r in rows] == [0, 1, 2, 3]
-        assert len({r['parameter_id'] for r in rows}) == 4
+        experiment_id = transformed['vqe_results'].first()['experiment_id']
+        assert {row.pop('experiment_id') for row in rows} == {experiment_id}
         for row in rows:
-            assert row['parameter_id'] == f'{row["experiment_id"]}_{kind}_{row["parameter_index"]}'
+            assert row.pop('processing_name') == 'quantum_base_processing'
+            for column in ('processing_timestamp', 'processing_date', 'processing_batch_id'):
+                del row[column]  # see test_all_tables_carry_the_same_batch
+            for column in ('iteration_id', 'parameter_id', 'term_id'):
+                if column in row:
+                    row[column] = row[column].replace(experiment_id, 'ID')
 
-    def test_position_order_is_preserved(self, transformed):
-        initial = transformed['initial_parameters'].orderBy('parameter_index').collect()
-        assert [r['parameter_index'] for r in initial] == [0, 1, 2, 3]
-        assert [r['initial_parameter_value'] for r in initial] == [0.1, 0.2, 0.3, 0.4]
+        key = next((k for k in ('parameter_id', 'iteration_id', 'term_id') if k in rows[0]), None)
+        assert sorted(rows, key=lambda row: row.get(key) or '') == EXPECTED[name]
 
-        optimal = transformed['optimal_parameters'].orderBy('parameter_index').collect()
-        assert [r['parameter_index'] for r in optimal] == [0, 1, 2, 3]
-        assert [r['optimal_parameter_value'] for r in optimal] == [0.15, 0.25, 0.35, 0.45]
+    def test_there_is_a_config_for_every_table(self, transformed):
+        assert get_table_configs().keys() == transformed.keys() == EXPECTED.keys()
 
-    @pytest.fixture(scope='class')
-    def long_run(self, spark):
-        """1200 steps of 3 parameters and a Hamiltonian whose labels repeat."""
-        labels = ['II', 'ZI', 'II', 'ZI', 'IZ', 'II']
-        hamiltonian = [
-            {'label': label, 'coefficients': {'real': 0.5, 'imaginary': 0.0}} for label in labels
-        ]
-        steps = [
-            {
-                'iteration': step,
-                'parameters': [0.0, 0.0, 0.0],
-                'result': -1.0,
-                'std': 0.0,
-                'energy_delta': None,
-                'parameter_delta_norm': None,
-                'cumulative_min_energy': -1.0,
-            }
-            for step in range(1200)
-        ]
-        df = _frame(
-            spark, _record(initial={'hamiltonian': hamiltonian}, result={'iteration_list': steps})
+    def test_absent_values(self, spark):
+        """Those with a default in the message schema get it, the others stay empty."""
+        optional = ('nuclear_repulsion_energy', 'core_energy', 'success', 'nfev', 'nit', 'maxcv')
+        record = _record(
+            initial=dict.fromkeys(('init_strategy', 'ansatz_name', 'exact_estimator', 'seed')),
+            result=dict.fromkeys(optional),
+            geometry_scale=None,
+            performance_start=None,
+            performance_end=None,
         )
-        return _tables(df)
 
-    def test_iteration_ids_are_unique_over_1200_steps(self, long_run):
-        iterations = long_run['vqe_iterations']
-        assert iterations.count() == 1200
-        assert _distinct(iterations, 'iteration_id') == 1200
-        # a hash modulo 1e6 could by luck also be unique, so pin the format as well
-        row = iterations.filter('iteration_step = 1199').first()
-        assert row['iteration_id'] == f'{row["experiment_id"]}_iter_1199'
+        tables = _tables(_frame(spark, record))
 
-    def test_iteration_parameter_ids_are_unique(self, long_run):
-        params = long_run['iteration_parameters']
-        assert params.count() == 3600
-        assert _distinct(params, 'parameter_id') == 3600
+        results = tables['vqe_results'].first().asDict()
+        assert (results['init_strategy'], results['ansatz_name']) == ('random', 'EfficientSU2')
+        assert (results['exact_estimator'], results['geometry_scale']) == (False, 1.0)
+        assert results['total_energy'] == -1.15
+        assert {name: results[name] for name in (*optional, 'seed', 'container_type')} == (
+            dict.fromkeys((*optional, 'seed', 'container_type'))
+        )
+        ansatz = tables['ansatz_info'].first()
+        assert (ansatz['init_strategy'], ansatz['ansatz_name']) == ('random', 'EfficientSU2')
+        metrics = tables['performance_metrics'].first()
+        assert (metrics['performance_start'], metrics['performance_end']) == (None, None)
 
-    def test_term_ids_are_unique_with_repeated_labels(self, long_run):
-        terms = long_run['hamiltonian_terms'].orderBy('term_index').collect()
-        assert [r['term_label'] for r in terms] == ['II', 'ZI', 'II', 'ZI', 'IZ', 'II']
-        assert [r['term_index'] for r in terms] == list(range(6))
-        assert len({r['term_id'] for r in terms}) == 6
-        for row in terms:
-            assert row['term_id'] == f'{row["experiment_id"]}_term_{row["term_index"]}'
+    def test_all_tables_carry_the_same_batch(self, spark):
+        """Otherwise a run that crosses midnight would be split over two partitions."""
+        result = transform_quantum_data(_frame(spark, _record()))
 
-    def test_key_columns_exist_in_their_tables(self, transformed):
+        columns = ('processing_timestamp', 'processing_date', 'processing_batch_id')
+        batches = {
+            tuple(row)
+            for table in result.tables.values()
+            for row in table.select(*columns).collect()
+        }
+
+        assert len(batches) == 1
+        assert batches.pop()[1:] == (result.batch.date, result.batch.batch_id)
+
+
+class TestExperimentId:
+    def test_every_input_of_the_run_is_part_of_it(self, spark):
+        other_term = [{'label': 'II', 'coefficients': {'real': -1.0, 'imaginary': 0.0}}]
+        changes = [
+            {},
+            {'basis_set': 'cc-pvdz'},
+            {'performance_start': '{"container_type": "gpu1", "timestamp": "11:00"}'},
+            {'performance_start': None},
+            {'molecule': {'symbols': ['H', 'Li']}},
+            {'molecule': {'coords': [[0.0, 0.0, 0.0], [0.0, 0.0, 1.6]]}},
+            {'molecule': {'multiplicity': 3}},
+            {'molecule': {'charge': 1}},
+            {'molecule': {'units': 'bohr'}},
+            {'molecule': {'masses': [7.0, 1.008]}},
+            {'initial': {'backend': 'other'}},
+            {'initial': {'num_qubits': 5}},
+            {'initial': {'hamiltonian': other_term}},
+            {'initial': {'num_parameters': 3}},
+            {'initial': {'initial_parameters': [0.1, 0.3]}},
+            {'initial': {'optimizer': 'COBYLA'}},
+            {'initial': {'ansatz': 'OPENQASM 3.1;'}},
+            {'initial': {'ansatz_reps': 3}},
+            {'initial': {'noise_backend': 'ibm'}},
+            {'initial': {'default_shots': None}},
+            {'initial': {'init_strategy': 'random'}},
+            {'initial': {'seed': 43}},
+            {'initial': {'ansatz_name': 'EfficientSU2'}},
+            {'initial': {'exact_estimator': False}},
+        ]
+
+        ids = _ids(_frame(spark, *(_record(**change) for change in changes)))
+
+        assert len(set(ids)) == len(changes)
+        assert all(re.fullmatch('[0-9a-f]{64}', experiment_id) for experiment_id in ids)
+
+    def test_it_stays_the_same_from_release_to_release(self, spark):
+        """With another id every old run would count as new and be stored a second time."""
+        assert _ids(_frame(spark, _record())) == [
+            'd27a5052d0c3ba52ba832c7b31b13be041ef1053c97fb2287cbf12ddc657e852'
+        ]
+
+    def test_results_and_the_place_in_the_file_are_not(self, spark):
+        rerun = _record(
+            result={'minimum': -0.5, 'nfev': 99},
+            total_time=99.0,
+            performance_end='{}',
+            molecule_id=7,
+        )
+
+        assert len(set(_ids(_frame(spark, _record(), rerun)))) == 1
+
+    def test_json_and_avro_give_the_same_one(self, spark):
+        """JSON has long for int, and Spark reads its `-0` as 0.0, where Avro keeps -0.0."""
+        record = _record(
+            initial={
+                'hamiltonian': [
+                    {'label': 'II', 'coefficients': {'real': -1.0, 'imaginary': -0.0}}
+                ],
+                'initial_parameters': [-0.0, 0.2],
+            },
+            molecule={'coords': [[-0.0, 0.0, 0.0], [0.0, 0.0, 1.5]], 'masses': [-0.0, 1.0]},
+        )
+        text = re.sub(r'-0\.0(?![0-9])', '-0', json.dumps(record))
+
+        from_json = spark.read.schema(RAW_SCHEMA).json(spark.sparkContext.parallelize([text]))
+
+        assert _ids(from_json) == _ids(_frame(spark, record))
+
+
+class TestKeys:
+    def test_keys_are_unique_in_a_long_run(self, spark):
+        """1200 steps with equal values, and a Hamiltonian that repeats its labels."""
+        step = _record()['vqe_result']['iteration_list'][0]
+        term = _record()['vqe_result']['initial_data']['hamiltonian'][0]
+        record = _record(
+            initial={'hamiltonian': [term] * 6, 'initial_parameters': [0.0] * 3},
+            result={
+                'iteration_list': [
+                    {**step, 'iteration': i, 'parameters': [0.0] * 3} for i in range(1200)
+                ],
+                'optimal_parameters': [0.0] * 3,
+            },
+        )
+
+        rows = {}
+        for name, table in _tables(_frame(spark, record)).items():
+            keys = get_table_configs()[name]['key_columns']
+            rows[name] = table.count()
+            assert table.select(*keys).distinct().count() == rows[name], name
+
+        assert rows == {
+            'molecules': 1,
+            'ansatz_info': 1,
+            'performance_metrics': 1,
+            'vqe_results': 1,
+            'initial_parameters': 3,
+            'optimal_parameters': 3,
+            'vqe_iterations': 1200,
+            'iteration_parameters': 3600,
+            'hamiltonian_terms': 6,
+        }
+
+    def test_partition_columns_exist(self, transformed):
         for name, config in get_table_configs().items():
-            for column in config['key_columns'] + config['partition_columns']:
-                assert column in transformed[name].columns, f'{name} lacks {column}'
+            assert set(config['partition_columns']) <= set(transformed[name].columns), name
+
+    @pytest.mark.parametrize('order', [(0, 1), (1, 0)])
+    def test_record_delivered_twice_counts_once(self, spark, order):
+        """The copies can differ in their results; which one stays must not depend on the order."""
+        copies = (_record(), _record(result={'minimum': -1.0}, total_time=50.0, molecule_id=7))
+
+        tables = _tables(_frame(spark, *(copies[i] for i in order)))
+
+        assert {name: table.count() for name, table in tables.items()} == {
+            name: len(rows) for name, rows in EXPECTED.items()
+        }
+        assert tables['vqe_results'].first()['minimum_energy'] == -1.0
+
+    def test_step_reported_twice_counts_once(self, spark):
+        step = _record()['vqe_result']['iteration_list'][0]
+
+        tables = _tables(_frame(spark, _record(result={'iteration_list': [step, step]})))
+
+        assert tables['vqe_iterations'].count() == 1
+
+    @pytest.mark.parametrize('name', EXPECTED)
+    def test_same_run_from_another_file_adds_nothing(self, spark, transformed, monkeypatch, name):
+        """A second row for one experiment stops the ML job."""
+        rerun = _tables(_frame(spark, _record(molecule_id=7)))[name]
+        keys = get_table_configs()[name]['key_columns']
+        monkeypatch.setattr(spark, 'sql', lambda _query: transformed[name].select(*keys))
+
+        assert identify_new_records(spark, rerun, name, keys).isEmpty()
 
 
-class TestInBatchDeduplication:
-    """The same experiment delivered twice must not double any table."""
+def test_topics_are_the_folders_in_the_bucket(spark, tmp_path):
+    (tmp_path / 'experiment.vqe').mkdir()
+    (tmp_path / 'notes.txt').write_text('')
 
-    @staticmethod
-    def _counts(tables):
-        return {name: frame.count() for name, frame in tables.items()}
-
-    def test_identical_copies_give_one_row_per_table(self, spark, transformed):
-        doubled = _tables(_frame(spark, _record(), _record()))
-        assert self._counts(doubled) == self._counts(transformed)
-
-    def test_differing_copies_pick_the_same_one_in_any_order(self, spark):
-        """A rerun with other results shares the id; the pick must not depend on row order."""
-        slow = _record(result={'minimum': -1.0}, total_time=50.0)
-        fast = _record(result={'minimum': -1.15}, total_time=11.5)
-
-        energies = set()
-        for records in ((slow, fast), (fast, slow)):
-            tables = _tables(_frame(spark, *records))
-            assert tables['vqe_results'].count() == 1
-            assert tables['vqe_iterations'].count() == 2
-            energies.add(tables['vqe_results'].first()['minimum_energy'])
-
-        assert energies == {-1.0}
-
-
-class TestAvroOnlyFields:
-    """Fields the Avro schema carries that earlier versions never extracted."""
-
-    def test_exact_estimator_lands_in_vqe_results(self, spark):
-        for value in (True, False):
-            df = _frame(spark, _record(initial={'exact_estimator': value}))
-            row = _tables(df)['vqe_results'].select('exact_estimator').first()
-            assert row['exact_estimator'] is value
-
-    def test_exact_estimator_null_takes_the_schema_default(self, spark):
-        """The Avro schema declares default False, so NULL becomes False."""
-        df = _frame(spark, _record(initial={'exact_estimator': None}))
-        row = _tables(df)['vqe_results'].select('exact_estimator').first()
-        assert row['exact_estimator'] is False
-
-    def test_exact_estimator_is_not_in_other_tables(self, transformed):
-        assert 'exact_estimator' not in transformed['ansatz_info'].columns
-        assert 'exact_estimator' not in transformed['performance_metrics'].columns
-
-    def test_performance_snapshots_land_in_performance_metrics(self, spark):
-        start = '{"timestamp": "2026-10-01T10:00:00"}'
-        end = '{"timestamp": "2026-10-01T10:05:00"}'
-        df = _frame(spark, _record(performance_start=start, performance_end=end))
-        tables = _tables(df)
-
-        row = tables['performance_metrics'].select('performance_start', 'performance_end').first()
-        assert (row['performance_start'], row['performance_end']) == (start, end)
-        assert 'performance_start' not in tables['vqe_results'].columns
-
-    def test_performance_snapshots_stay_null_without_monitoring(self, transformed):
-        """No default in the Avro schema (null), so nothing is invented."""
-        row = (
-            transformed['performance_metrics']
-            .select('performance_start', 'performance_end')
-            .first()
-        )
-        assert row['performance_start'] is None
-        assert row['performance_end'] is None
+    assert list_available_topics(spark, f'file://{tmp_path}/') == ['experiment.vqe']
 
 
 class TestIdentifyNewRecords:
@@ -765,28 +482,6 @@ class TestIdentifyNewRecords:
         result = identify_new_records(spark, batch, 'any_table', ['key', 'sub'])
 
         assert [(r['key'], r['sub'], r['value']) for r in result.collect()] == [('x', 2, 2)]
-
-
-class TestBatchMetadataIsShared:
-    def test_timestamp_and_date_identical_across_all_tables(self, sample_df):
-        """One transform call = one timestamp, one date and one batch id for every table."""
-        result = transform_quantum_data(sample_df)
-
-        assert len(result.tables) == 9
-        seen = set()
-        for name, frame in result.tables.items():
-            rows = (
-                frame.select('processing_timestamp', 'processing_date', 'processing_batch_id')
-                .distinct()
-                .collect()
-            )
-            assert len(rows) == 1, f'{name} has several metadata values'
-            seen.add(tuple(rows[0]))
-
-        assert len(seen) == 1
-        _, date_value, batch_id = seen.pop()
-        assert date_value == result.batch.date
-        assert batch_id == result.batch.batch_id
 
 
 def _producer_type(avro_type):
@@ -837,7 +532,7 @@ class TestRawSchema:
 class TestReadJson:
     def test_types_do_not_depend_on_the_data(self, spark, tmp_path):
         """The JSON sink writes 0.0 as 0, and some fields are empty in every record."""
-        record = _record(result={'nuclear_repulsion_energy': 0})
+        record = _record(result={'nuclear_repulsion_energy': 0, 'maxcv': None})
         record['molecule']['molecule_data'].update(coords=[[0, 0, 0], [0, 0, 1]], masses=None)
         for row in record['vqe_result']['iteration_list']:
             row['std'] = 0

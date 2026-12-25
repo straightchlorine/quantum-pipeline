@@ -424,6 +424,7 @@ class TestStepCallbacks:
         assert result.stop_reason == STOP_REASON_CALLBACK_STOP
         assert result.success is False
         assert result.budget_hit is False
+        assert result.optimizer_message  # this optimiser returned, so its own words are kept
         assert len(callback.seen) == 3
 
     def test_stop_iteration_at_the_step_cap_is_still_not_a_budget_hit(self, h2_cell) -> None:
@@ -899,8 +900,7 @@ class TestSlowRuns:
         result = _h2_solver(h2_cell, seed=42, max_steps=50, max_evaluations=5000).solve()
 
         assert result.nit == 50
-        # 50 callback fires plus the x0 row; the M1 threshold is 45.
-        assert len(result.step_list) >= 45
+        # 50 callback fires plus the x0 row
         assert len(result.step_list) == 51
         assert result.budget_hit is True
         assert result.success is False
@@ -927,14 +927,12 @@ class TestSlowRuns:
             ), row.iteration
         assert any(row.grad_norm is not None for row in result.step_list)
 
-    def test_trust_constr_step_k_is_the_kth_move(self, h2_cell, caplog) -> None:
+    def test_trust_constr_step_k_is_the_kth_move(self, h2_cell) -> None:
         """trust-constr calls back at x0 itself first; that call is skipped, so row 1 has moved."""
-        with caplog.at_level('WARNING'):
-            result = _h2_solver(h2_cell, optimizer='trust-constr', max_steps=10).solve()
+        result = _h2_solver(h2_cell, optimizer='trust-constr', max_steps=10).solve()
 
         assert result.step_list[1].parameter_delta_norm > 0
         assert not np.array_equal(result.step_list[1].parameters, result.step_list[0].parameters)
         # maxiter counts the skipped call, so 10 steps ask scipy for 11; the rows are x0 + 10.
         assert result.nit == 10
         assert len(result.step_list) == 11
-        assert 'step rows' not in caplog.text

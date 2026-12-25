@@ -16,6 +16,7 @@ from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
 from quantum_pipeline.drivers.basis_sets import validate_basis_set
+from quantum_pipeline.drivers.geometry import scale_geometry
 from quantum_pipeline.drivers.molecule_loader import load_molecule, load_molecule_names
 from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.monitoring import get_performance_monitor
@@ -85,6 +86,7 @@ class VQERunner(Runner):
         backend_config: BackendConfig | None = None,
         molecule_index: int | None = None,
         max_iterations: int | None = None,
+        geometry_scale: float = 1.0,
     ) -> None:
         """Build a runner.
 
@@ -119,6 +121,19 @@ class VQERunner(Runner):
         self.filepath = filepath
         self.molecule_index = molecule_index
         self.basis_set = basis_set
+
+        # checked here, not in the parser: a --load file and the Python API skip the parser
+        if (
+            isinstance(geometry_scale, bool)
+            or not isinstance(geometry_scale, (int, float))
+            or not 0.1 <= geometry_scale <= 10.0
+        ):
+            raise InvalidSolverConfigError(
+                f'geometry_scale must be a number in [0.1, 10.0], got {geometry_scale!r}'
+            )
+
+        # float: a config file can hold 1, which would get its own metric label next to 1.0
+        self.geometry_scale = float(geometry_scale)
         self.max_steps = max_steps
 
         self.ansatz_reps = ansatz_reps
@@ -216,6 +231,13 @@ class VQERunner(Runner):
         # One OpenMP thread, for this call only, fixes this.
         with pyscf_lib.with_omp_threads(1):
             problem = driver.run()
+
+        # the driver only logs this, and every number below would come from a wrong starting point
+        if not driver._calc.converged:
+            raise ValueError(
+                f'Hartree-Fock did not converge for {molecule.symbols} in {self.basis_set} '
+                f'at geometry scale {self.geometry_scale}'
+            )
 
         core_energy: float | None = None
         if self.freeze_core:
@@ -391,6 +413,7 @@ class VQERunner(Runner):
             'molecule_symbols': molecule_name,
             'basis_set': self.basis_set,
             'optimizer': self.optimizer,
+            'geometry_scale': self.geometry_scale,
             'backend_type': 'GPU' if self.backend_config.gpu else 'CPU',
             'total_time': float(total_time),
             'hamiltonian_time': float(run.hamiltonian_time),
@@ -477,6 +500,7 @@ class VQERunner(Runner):
             molecule=molecule,
             basis_set=self.basis_set,
             molecule_id=molecule_id,
+            geometry_scale=self.geometry_scale,
             hamiltonian_time=np.float64(run.hamiltonian_time),
             mapping_time=np.float64(run.mapping_time),
             vqe_time=np.float64(run.vqe_time),
@@ -542,7 +566,8 @@ class VQERunner(Runner):
 
             payload = serializer.serialize(decorated_result)
             UNDELIVERED_DIR.mkdir(parents=True, exist_ok=True)
-            path = UNDELIVERED_DIR / f'molecule_{molecule_id}.json'
+            # The scale is in the name because a study reruns every index at each scale.
+            path = UNDELIVERED_DIR / f'molecule_{molecule_id}_s{self.geometry_scale}.json'
             with open(path, 'w') as f:
                 json.dump(payload, f, default=str)
             self.logger.warning(f'Spooled undelivered result to {path} as JSON.')
@@ -579,9 +604,14 @@ class VQERunner(Runner):
         try:
             with self.performance_monitor:
                 for molecule_id in selected:
-                    molecule = self.molecules[molecule_id]
-                    self.logger.info(f'Processing molecule {molecule_id + 1}:\n\n{molecule}\n')
                     try:
+                        # inside the try: a molecule that cannot be scaled fails alone
+                        molecule = scale_geometry(self.molecules[molecule_id], self.geometry_scale)
+                        self.logger.info(
+                            f'Processing molecule {molecule_id + 1} '
+                            f'(geometry scale {self.geometry_scale}):\n\n{molecule}\n'
+                        )
+
                         decorated_result = self._process_molecule(molecule_id, molecule)
                     # A config error fails every molecule the same way, so skipping and continuing
                     # would burn the whole batch and report a flag mistake as compute failures.
@@ -660,6 +690,7 @@ class VQERunner(Runner):
                     'Budget hit': result.vqe_result.budget_hit,
                     'Ansatz Repetitions': result.vqe_result.initial_data.ansatz_reps,
                     'Basis set': result.basis_set,
+                    'Geometry scale': result.geometry_scale,
                 }
             )
 

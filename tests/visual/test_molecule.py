@@ -1,412 +1,110 @@
-"""Tests for 3D molecule visualization (MoleculePlotter)."""
-
-from unittest.mock import MagicMock, patch
+"""Tests for the 3D molecule plot."""
 
 import numpy as np
 import pytest
+from matplotlib.colors import to_rgba
+from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
+from quantum_pipeline.visual.molecule import MoleculePlotter
 
-def _make_molecule(symbols, coords, masses):
-    """Create a lightweight molecule mock."""
-    mol = MagicMock()
-    mol.symbols = symbols
-    mol.coords = coords
-    mol.masses = masses
-    return mol
+WATER = MoleculeInfo(
+    symbols=['O', 'H', 'H'],
+    coords=[(0.0, 0.0, 0.0), (0.0, 0.76, 0.59), (0.0, -0.76, 0.59)],
+    masses=[15.999, 1.008, 1.008],
+)
 
 
-@pytest.fixture
-def h2_molecule():
-    """Simple H2 molecule."""
-    return _make_molecule(
-        symbols=['H', 'H'],
-        coords=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]],
-        masses=[1.008, 1.008],
-    )
+@pytest.mark.parametrize(
+    ('hex_color', 'rgb'),
+    [('#FF8001', (255, 128, 1)), ('00FF10', (0, 255, 16)), ('#000000', (0, 0, 0))],
+)
+def test_hex_to_rgb(hex_color, rgb):
+    assert MoleculePlotter.hex_to_rgb(hex_color) == rgb
 
 
-@pytest.fixture
-def water_molecule():
-    """H2O molecule with three distinct atom types."""
-    return _make_molecule(
-        symbols=['O', 'H', 'H'],
-        coords=[
-            [0.0, 0.0, 0.1173],
-            [0.0, 0.7572, -0.4692],
-            [0.0, -0.7572, -0.4692],
-        ],
-        masses=[15.999, 1.008, 1.008],
-    )
+@pytest.mark.parametrize('bad', ['#GG0000', '#FFF', '#FF000000'])
+def test_hex_to_rgb_rejects_other_formats(bad):
+    with pytest.raises(ValueError, match='Error converting hex color'):
+        MoleculePlotter.hex_to_rgb(bad)
 
 
-@pytest.fixture
-def multi_element_molecule():
-    """Molecule with many different elements."""
-    return _make_molecule(
-        symbols=['C', 'N', 'O', 'S', 'H'],
-        coords=[
-            [0.0, 0.0, 0.0],
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 1.0, 1.0],
-        ],
-        masses=[12.011, 14.007, 15.999, 32.06, 1.008],
-    )
+@pytest.mark.parametrize(
+    ('background', 'text'),
+    # just above and just below half brightness; a colour that cannot be read counts as light
+    [('#808080', 'black'), ('#7F7F7F', 'white'), ('#ZZZ', 'black')],
+)
+def test_text_colour_contrasts_with_the_atom(background, text):
+    assert MoleculePlotter.get_text_color(background) == text
 
 
-class TestHexToRgb:
-    """Test MoleculePlotter.hex_to_rgb static method."""
+def test_atom_sizes_grow_with_the_logarithm_of_the_mass():
+    sizes = MoleculePlotter()._calculate_atom_sizes([2.0, 2.0 * np.e], base_size=100)
 
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_basic_colors(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
+    np.testing.assert_allclose(sizes, [100, 200])
 
-        mock_plt.figure.return_value = MagicMock()
 
-        assert MoleculePlotter.hex_to_rgb('#FF0000') == (255, 0, 0)
-        assert MoleculePlotter.hex_to_rgb('#00FF00') == (0, 255, 0)
-        assert MoleculePlotter.hex_to_rgb('#0000FF') == (0, 0, 255)
+@pytest.mark.parametrize(
+    ('symbols', 'masses'),
+    [(['H'], [1.0, 1.0]), (['H', 'H'], [1.0])],
+)
+def test_lengths_that_do_not_match_are_rejected(symbols, masses):
+    molecule = MoleculeInfo(symbols=symbols, coords=[(0, 0, 0), (1, 0, 0)], masses=masses)
 
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_black_and_white(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
+    with pytest.raises(ValueError, match='Mismatch'):
+        MoleculePlotter().plot_molecule(molecule)
 
-        mock_plt.figure.return_value = MagicMock()
 
-        assert MoleculePlotter.hex_to_rgb('#000000') == (0, 0, 0)
-        assert MoleculePlotter.hex_to_rgb('#FFFFFF') == (255, 255, 255)
+def test_plot_shows_every_atom_and_is_saved(plot_dir):
+    plotter = MoleculePlotter(figsize=(6, 5), legend_marker_size=7)
 
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_without_hash(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
+    path = plotter.plot_molecule(WATER)
 
-        mock_plt.figure.return_value = MagicMock()
+    assert path == plot_dir / 'molecule_O_H_H.png'
+    assert path.stat().st_size > 0
+    assert plotter.fig.get_size_inches().tolist() == [6, 5]
 
-        assert MoleculePlotter.hex_to_rgb('FF0000') == (255, 0, 0)
+    ax = plotter.ax
+    # one point cloud per element, in the element's colour, at the atoms' positions
+    oxygen, hydrogen = ax.collections
+    np.testing.assert_allclose(np.column_stack(oxygen._offsets3d), [WATER.coords[0]])
+    np.testing.assert_allclose(np.column_stack(hydrogen._offsets3d), WATER.coords[1:])
+    assert to_rgba(oxygen.get_facecolor()[0], 1) == to_rgba('#FF0000')
+    assert to_rgba(hydrogen.get_facecolor()[0], 1) == to_rgba('#FFFFFF')
+    assert oxygen.get_sizes()[0] > hydrogen.get_sizes()[0]
 
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_invalid_hex_raises(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
+    assert [(t.get_text(), t.get_color()) for t in ax.texts] == [
+        ('O', 'white'),
+        ('H', 'black'),
+        ('H', 'black'),
+    ]
+    legend = ax.get_legend()
+    assert [t.get_text() for t in legend.get_texts()] == ['O', 'H']
+    assert {line.get_markersize() for line in legend.get_lines()} == {7}
 
-        mock_plt.figure.return_value = MagicMock()
 
-        with pytest.raises(ValueError):
-            MoleculePlotter.hex_to_rgb('#GG0000')
+def test_unknown_element_gets_the_default_colour():
+    plotter = MoleculePlotter()
 
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_short_hex_raises(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
+    xenon = MoleculeInfo(symbols=['Xe'] * 2, coords=[(0, 0, 0), (0, 0, 4)], masses=[131.3] * 2)
+    plotter.plot_molecule(xenon)
 
-        mock_plt.figure.return_value = MagicMock()
+    (cloud,) = plotter.ax.collections
+    assert to_rgba(cloud.get_facecolor()[0], 1) == to_rgba(MoleculePlotter.DEFAULT_COLOR)
 
-        with pytest.raises(ValueError):
-            MoleculePlotter.hex_to_rgb('#FFF')
 
+def test_axes_share_one_scale_around_the_molecule():
+    plotter = MoleculePlotter()
 
-class TestGetTextColor:
-    """Test MoleculePlotter.get_text_color static method."""
+    plotter.plot_molecule(WATER)
 
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_dark_background_returns_white(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-
-        assert MoleculePlotter.get_text_color('#000000') == 'white'
-        assert MoleculePlotter.get_text_color('#0000FF') == 'white'
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_light_background_returns_black(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-
-        assert MoleculePlotter.get_text_color('#FFFFFF') == 'black'
-        assert MoleculePlotter.get_text_color('#FFFF00') == 'black'
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_invalid_color_returns_black(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-
-        assert MoleculePlotter.get_text_color('#ZZZ') == 'black'
-
-
-class TestGetAtomColor:
-    """Test MoleculePlotter._get_atom_color."""
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_known_elements(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-        mock_plt.figure.return_value.add_subplot.return_value = MagicMock()
-
-        plotter = MoleculePlotter()
-        assert plotter._get_atom_color('H') == '#FFFFFF'
-        assert plotter._get_atom_color('O') == '#FF0000'
-        assert plotter._get_atom_color('C') == '#808080'
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_unknown_element_returns_default(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-        mock_plt.figure.return_value.add_subplot.return_value = MagicMock()
-
-        plotter = MoleculePlotter()
-        assert plotter._get_atom_color('Unobtanium') == MoleculePlotter.DEFAULT_COLOR
-
-
-class TestValidateMolecule:
-    """Test MoleculePlotter._validate_molecule."""
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_valid_data_passes(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-        mock_plt.figure.return_value.add_subplot.return_value = MagicMock()
-
-        plotter = MoleculePlotter()
-        coords = np.array([[0, 0, 0], [1, 0, 0]])
-        plotter._validate_molecule(coords, ['H', 'H'], [1.0, 1.0])
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_mismatched_lengths_raises(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-        mock_plt.figure.return_value.add_subplot.return_value = MagicMock()
-
-        plotter = MoleculePlotter()
-        coords = np.array([[0, 0, 0], [1, 0, 0]])
-        with pytest.raises(ValueError, match='Mismatch'):
-            plotter._validate_molecule(coords, ['H'], [1.0, 1.0])
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_mismatched_masses_raises(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-        mock_plt.figure.return_value.add_subplot.return_value = MagicMock()
-
-        plotter = MoleculePlotter()
-        coords = np.array([[0, 0, 0]])
-        with pytest.raises(ValueError, match='Mismatch'):
-            plotter._validate_molecule(coords, ['H'], [1.0, 2.0])
-
-
-class TestCalculateAtomSizes:
-    """Test MoleculePlotter._calculate_atom_sizes."""
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_equal_masses_same_size(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-        mock_plt.figure.return_value.add_subplot.return_value = MagicMock()
-
-        plotter = MoleculePlotter()
-        sizes = plotter._calculate_atom_sizes([1.0, 1.0, 1.0])
-        assert len(sizes) == 3
-        assert sizes[0] == sizes[1] == sizes[2]
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_heavier_atoms_larger(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-        mock_plt.figure.return_value.add_subplot.return_value = MagicMock()
-
-        plotter = MoleculePlotter()
-        sizes = plotter._calculate_atom_sizes([1.0, 16.0])
-        assert sizes[1] > sizes[0]
-
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_custom_base_size(self, mock_plt):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_plt.figure.return_value = MagicMock()
-        mock_plt.figure.return_value.add_subplot.return_value = MagicMock()
-
-        plotter = MoleculePlotter()
-        sizes_default = plotter._calculate_atom_sizes([1.0], base_size=500)
-        sizes_small = plotter._calculate_atom_sizes([1.0], base_size=100)
-        assert sizes_default[0] > sizes_small[0]
-
-
-class TestPlotMolecule:
-    """Test MoleculePlotter.plot_molecule with mocked matplotlib."""
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_returns_plot_path(self, mock_plt, mock_save, h2_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        plotter = MoleculePlotter()
-        result = plotter.plot_molecule(h2_molecule)
-
-        assert result == '/tmp/mol.png'
-        mock_save.assert_called_once()
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_scatter_called_per_unique_symbol(self, mock_plt, mock_save, water_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        plotter = MoleculePlotter()
-        plotter.plot_molecule(water_molecule)
-
-        # H2O has 2 unique symbols (O, H) → 2 scatter calls
-        assert mock_ax.scatter.call_count == 2
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_scatter_per_unique_multi_element(self, mock_plt, mock_save, multi_element_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        plotter = MoleculePlotter()
-        plotter.plot_molecule(multi_element_molecule)
-
-        # C, N, O, S, H → 5 unique symbols → 5 scatter calls
-        assert mock_ax.scatter.call_count == 5
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_axes_configured(self, mock_plt, mock_save, h2_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        plotter = MoleculePlotter()
-        plotter.plot_molecule(h2_molecule)
-
-        mock_ax.set_xlabel.assert_called_once()
-        mock_ax.set_ylabel.assert_called_once()
-        mock_ax.set_zlabel.assert_called_once()
-        mock_ax.set_title.assert_called_once()
-        mock_ax.view_init.assert_called_once_with(elev=20, azim=45)
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_legend_created(self, mock_plt, mock_save, water_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        plotter = MoleculePlotter()
-        plotter.plot_molecule(water_molecule)
-
-        mock_ax.legend.assert_called_once()
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_tight_layout_called(self, mock_plt, mock_save, h2_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        plotter = MoleculePlotter()
-        plotter.plot_molecule(h2_molecule)
-
-        mock_plt.tight_layout.assert_called_once()
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_invalid_molecule_raises(self, mock_plt, mock_save):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-
-        bad_mol = _make_molecule(
-            symbols=['H'],
-            coords=[[0, 0, 0], [1, 0, 0]],  # 2 coords but 1 symbol
-            masses=[1.0],
-        )
-
-        plotter = MoleculePlotter()
-        with pytest.raises(ValueError, match='Mismatch'):
-            plotter.plot_molecule(bad_mol)
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_atom_labels_added(self, mock_plt, mock_save, h2_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        plotter = MoleculePlotter()
-        plotter.plot_molecule(h2_molecule)
-
-        # H2 has 2 atoms, both H, one scatter call, 2 text calls for labels
-        assert mock_ax.text.call_count == 2
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_plot_bounds_set(self, mock_plt, mock_save, h2_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        plotter = MoleculePlotter()
-        plotter.plot_molecule(h2_molecule)
-
-        mock_ax.set_box_aspect.assert_called_once_with([1.0, 1.0, 1.0])
-
-    @patch('quantum_pipeline.visual.molecule.save_plot')
-    @patch('quantum_pipeline.visual.molecule.plt')
-    def test_custom_figsize(self, mock_plt, mock_save, h2_molecule):
-        from quantum_pipeline.visual.molecule import MoleculePlotter
-
-        mock_fig = MagicMock()
-        mock_ax = MagicMock()
-        mock_fig.add_subplot.return_value = mock_ax
-        mock_plt.figure.return_value = mock_fig
-        mock_save.return_value = '/tmp/mol.png'
-
-        MoleculePlotter(figsize=(20, 16))
-        mock_plt.figure.assert_called_with(figsize=(20, 16))
+    # the widest extent is 1.52 along y: half of it, plus 30 % padding, on every axis
+    half = 0.76 * 1.3
+    mean_z = 2 * 0.59 / 3
+    np.testing.assert_allclose(plotter.ax.get_xlim(), [-half, half])
+    np.testing.assert_allclose(plotter.ax.get_ylim(), [-half, half])
+    np.testing.assert_allclose(plotter.ax.get_zlim(), [mean_z - half, mean_z + half])
+    np.testing.assert_allclose(np.ptp(plotter.ax.get_box_aspect()), 0)  # equal lengths look equal
+
+    ax = plotter.ax
+    assert (ax.get_xlabel(), ax.get_ylabel(), ax.get_zlabel()) == ('X (Å)', 'Y (Å)', 'Z (Å)')
+    assert ax.get_title() == '3D Molecular Structure'

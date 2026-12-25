@@ -58,6 +58,7 @@ from pyspark.sql.functions import (
 )
 from pyspark.sql.functions import (
     avg,
+    coalesce,
     col,
     count,
     first,
@@ -179,8 +180,14 @@ def build_iteration_features(source_dfs, new_experiment_ids_df, processing_date)
     # TODO: consider dropping them at upstream quantum_incremental_processing.py
     iters = iters.drop('num_qubits', 'basis_set')
 
+    # null in rows written before 3.2.0, and no column at all until the first run after the upgrade
+    scale = (
+        coalesce(col('geometry_scale'), lit(1.0)) if 'geometry_scale' in vqe.columns else lit(1.0)
+    )
+
     vqe_cols = vqe.select(
         'experiment_id',
+        scale.alias('geometry_scale'),
         col('optimizer'),
         col('ansatz_reps'),
         col('seed'),
@@ -328,6 +335,7 @@ def build_iteration_features(source_dfs, new_experiment_ids_df, processing_date)
         col('num_qubits'),
         col('charge'),
         col('multiplicity'),
+        col('geometry_scale'),
         col('basis_set'),
         # configuration context
         col('optimizer'),
@@ -489,6 +497,7 @@ def build_run_summary(df_iter, processing_date):
         'num_qubits',
         'charge',
         'multiplicity',
+        'geometry_scale',
         'basis_set',
         'optimizer',
         'ansatz_type',
@@ -558,6 +567,13 @@ def write_incremental(spark, df, table_name, partition_columns):
         writer = writer.partitionBy(*partition_columns)
 
     if table_exists:
+        # A column this version added; older rows get null there. Only new columns are touched:
+        # merging the whole schema would also try to change the types of the old ones.
+        in_table = spark.table(full_name).columns
+        for name, kind in df.dtypes:
+            if name not in in_table:
+                spark.sql(f'ALTER TABLE {full_name} ADD COLUMN {name} {kind}')
+
         writer.mode('append').saveAsTable(full_name)
         logger.info('Appended to %s', full_name)
     else:

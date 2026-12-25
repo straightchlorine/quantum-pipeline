@@ -1,10 +1,14 @@
 import os
+from io import BytesIO
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
 from quantum_pipeline.report.configuration import ReportConfiguration
@@ -40,6 +44,9 @@ class ReportContentBuilder:
                 textColor=colors.darkblue,
                 spaceAfter=12,
             )
+        )
+        self.styles.add(
+            ParagraphStyle('CenteredCell', parent=self.styles['Normal'], alignment=TA_CENTER)
         )
 
     def add_insight(self, title: str, insight: str):
@@ -102,14 +109,23 @@ class ReportContentBuilder:
         Args:
             metrics (Dict): Dictionary of metrics to include.
         """
-        data = [['Metric', 'Value']] + [[str(k), str(v)] for k, v in metrics.items()]
-        self.add_table(data)
+        # Paragraph wraps inside its cell, while a plain string runs over the border;
+        # escape: optimiser messages contain '<='
+        data: list[list] = [['Metric', 'Value']]
+        data += [
+            [str(k), Paragraph(escape(str(v)), self.styles['CenteredCell'])]
+            for k, v in metrics.items()
+        ]
+        self.add_table(data, col_widths=[9 * cm, 8 * cm])
 
     def append_plot_path(self, plot_path: str | Path, sizes: tuple[int, int]):
-        if os.path.exists(plot_path):
-            self.content.append(('plot', plot_path, sizes))
-        else:
+        if not os.path.exists(plot_path):
             raise FileNotFoundError(f'Plot path {plot_path} does not exist.')
+
+        # read now, not when the PDF is drawn: the next molecule with the same symbols
+        # overwrites the file
+        image = ImageReader(BytesIO(Path(plot_path).read_bytes()))
+        self.content.append(('plot', image, sizes))
 
     def add_molecule_plot(self, molecule: MoleculeInfo, plotter: MoleculePlotter | None = None):
         """

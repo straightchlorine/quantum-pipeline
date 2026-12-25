@@ -211,13 +211,13 @@ curl -X PUT http://localhost:8081/config \
 
 ```bash
 # List existing topics
-docker compose exec kafka kafka-topics --list --bootstrap-server localhost:9092
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --list --bootstrap-server localhost:9092
 
 # Create topic manually
-docker compose exec kafka kafka-topics --create \
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --create \
     --topic experiment.vqe \
     --bootstrap-server localhost:9092 \
-    --partitions 3 \
+    --partitions 1 \
     --replication-factor 1
 ```
 

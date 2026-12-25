@@ -55,6 +55,7 @@ VQE_LABEL_NAMES = (
     'optimizer',
     'backend_type',
     'stop_reason',
+    'geometry_scale',
 )
 
 # (exposition name, snapshot section, key within that section)
@@ -502,6 +503,13 @@ class PerformanceMonitor:
             f'/molecule/{molecule}'
             f'/optimizer/{optimizer}'
         )
+
+        # The PushGateway never drops a group. Unscaled runs keep the group they had before 3.2.0,
+        # so they replace the old values instead of leaving them next to the new ones.
+        scale = vqe_data.get('geometry_scale', 1.0)
+        if scale != 1.0:
+            url += f'/geometry_scale/{scale}'
+
         molecule_id = vqe_data.get('molecule_id', 'unknown')
         self._push(url, exposition, f'VQE metrics for molecule {molecule_id}')
 

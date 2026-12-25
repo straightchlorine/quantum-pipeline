@@ -49,6 +49,7 @@ by
 | Simulation | `--ibm` | flag | `false` | Use IBM Quantum backend (disables local Aer) |
 | Simulation | `--min-qubits` | int | `None` | Minimum qubit count (IBM only) |
 | Simulation | `--freeze-core` | flag | `false` | Leave out the core electrons, for fewer qubits |
+| Simulation | `--geometry-scale` | float | `1.0` | Multiply every distance between the atoms (0.1 to 10.0) |
 | VQE | `--max-steps` | int | `300` | Maximum optimiser steps; ignored under `--convergence` |
 | VQE | `--max-iterations` | int | none | Deprecated alias of `--max-steps`; cannot be combined with it |
 | VQE | `--max-evaluations` | int | `30000` | Ceiling on energy evaluations, independent of `--max-steps`; also the bound under `--convergence` |
@@ -188,6 +189,25 @@ NH\(_3\). This was computed with PySCF at STO-3G, for the geometries in
 - **Electronic energy** - the total without the nuclear repulsion and the frozen
   core. The evaluation and step rows hold it, and so does the `minimum_energy` column
   of `vqe_results`.
+
+### `--geometry-scale`
+
+Multiplies every distance between the atoms by one factor before the Hamiltonian is
+computed. The default is 1.0, the geometry in the data file. With 1.25 every bond is
+25 % longer, and the angles stay the same.
+
+```bash
+quantum-pipeline -f data/molecules.grid.json --freeze-core --geometry-scale 1.25
+```
+
+A stretched molecule is harder for Hartree-Fock. The
+[correlation energy](../scientific/vqe-algorithm.md#ansatz-construction), the part it
+misses, grows with the factor for all 11 molecules in that file. For H\(_2\)O it is
+50 mHa at 1.0 and 150 mHa at 1.5, computed with PySCF at STO-3G with a frozen core.
+
+Factors from 0.1 to 10.0 are accepted, but not every one gives a result. When
+Hartree-Fock does not converge, that molecule fails with an error and the run goes on
+with the next one. At STO-3G this happens at 3.0 for BH, HF and OH\(^-\).
 
 ## VQE Flags
 

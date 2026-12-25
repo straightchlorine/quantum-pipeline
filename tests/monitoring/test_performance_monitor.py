@@ -1,652 +1,536 @@
-"""Tests for the PerformanceMonitor module."""
+"""Monitoring: settings, snapshots, the text sent to Prometheus, and the background thread."""
 
 import json
-import tempfile
+import threading
 import time
-from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from quantum_pipeline.configs import settings
+from quantum_pipeline.monitoring import performance_monitor
 from quantum_pipeline.monitoring.performance_monitor import (
+    VQE_METRIC_NAMES,
     PerformanceMonitor,
+    build_system_exposition,
     build_vqe_exposition,
-    collect_performance_snapshot,
     derive_vqe_ratios,
     get_performance_monitor,
     init_performance_monitoring,
-    is_monitoring_enabled,
 )
 
-
-@pytest.fixture
-def temp_metrics_dir():
-    """Create a temporary directory for metrics."""
-    with tempfile.TemporaryDirectory() as tmpdir:
-        yield Path(tmpdir)
+SYSTEM = {
+    'cpu': {'percent': 12.5, 'load_avg_1m': 0.5},
+    'memory': {'percent': 25.0, 'used': 4096},
+}
 
 
 @pytest.fixture
-def clean_global_monitor():
-    """Reset global monitor before and after tests."""
-    from quantum_pipeline.monitoring import performance_monitor
+def make_monitor(tmp_path):
+    def make(**overrides):
+        kwargs = {
+            'enabled': True,
+            'collection_interval': 3600,
+            'pushgateway_url': 'http://push:9091',
+            'export_format': ['json', 'prometheus'],
+            'metrics_dir': tmp_path / 'metrics',
+        }
+        monitor = PerformanceMonitor(**{**kwargs, **overrides})
+        monitor.container_type = 'GPU1'
+        return monitor
 
-    original_monitor = performance_monitor._global_monitor
-    performance_monitor._global_monitor = None
-    yield
-    performance_monitor._global_monitor = original_monitor
+    return make
 
 
-class TestPerformanceMonitorInitialization:
-    """Test PerformanceMonitor initialization with various configurations."""
+@pytest.fixture
+def post():
+    with patch('quantum_pipeline.monitoring.performance_monitor.requests.post') as post:
+        post.return_value = SimpleNamespace(status_code=200, text='')
+        yield post
 
-    def test_initialization_disabled_by_default(self, temp_metrics_dir):
-        """Test that monitoring is disabled by default."""
-        monitor = PerformanceMonitor(metrics_dir=temp_metrics_dir)
-        assert monitor.enabled is False
-        assert monitor.is_enabled() is False
 
-    def test_initialization_enabled_via_constructor(self, temp_metrics_dir):
-        """Test enabling monitoring via constructor parameter."""
-        monitor = PerformanceMonitor(
-            enabled=True,
-            collection_interval=30,
-            pushgateway_url='http://test:9091',
-            export_format=['json', 'prometheus'],
-            metrics_dir=temp_metrics_dir,
+@pytest.fixture
+def host():
+    """Fixed readings, and no one-second wait for the CPU percentage."""
+    with (
+        patch.object(performance_monitor, 'psutil') as psutil,
+        patch.object(performance_monitor.os, 'getloadavg', return_value=(0.5, 0.6, 0.7)),
+        patch.object(performance_monitor.shutil, 'which', return_value=None),
+    ):
+        psutil.cpu_percent.return_value = 12.5
+        psutil.cpu_count.return_value = 8
+        psutil.virtual_memory.return_value = SimpleNamespace(
+            total=16384, used=4096, available=12288, percent=25.0
         )
-        assert monitor.enabled is True
-        assert monitor.collection_interval == 30
-        assert monitor.pushgateway_url == 'http://test:9091'
-        assert monitor.export_format == ['json', 'prometheus']
+        psutil.swap_memory.return_value = SimpleNamespace(total=100, used=10, percent=10.0)
+        psutil.disk_io_counters.return_value = SimpleNamespace(
+            read_bytes=1, write_bytes=2, read_count=3, write_count=4
+        )
+        psutil.net_io_counters.return_value = None  # not available on every platform
+        yield psutil
 
-    def test_initialization_enabled_via_env_vars(self, temp_metrics_dir, monkeypatch):
-        """Test enabling monitoring via environment variables."""
-        monkeypatch.setenv('MONITORING_ENABLED', 'true')
-        monkeypatch.setenv('MONITORING_INTERVAL', '45')
-        monkeypatch.setenv('PUSHGATEWAY_URL', 'http://env:9091')
-        monkeypatch.setenv('MONITORING_EXPORT_FORMAT', 'json,prometheus')
 
-        monitor = PerformanceMonitor(metrics_dir=temp_metrics_dir)
+class TestSettings:
+    ENV = (
+        ('MONITORING_INTERVAL', '45'),
+        ('PUSHGATEWAY_URL', 'http://env:9091'),
+        ('MONITORING_EXPORT_FORMAT', 'json,prometheus'),
+    )
 
-        assert monitor.enabled is True
+    def test_folder_is_created_once_and_used_again(self, make_monitor, tmp_path):
+        folder = tmp_path / 'gen' / 'metrics'
+        for _ in range(2):
+            make_monitor(metrics_dir=folder)
+
+        assert folder.is_dir()
+
+    def test_off_by_default_and_then_nothing_is_created(self, tmp_path):
+        monitor = PerformanceMonitor(metrics_dir=tmp_path / 'metrics')
+
+        assert monitor.is_enabled() is False
+        assert not (tmp_path / 'metrics').exists()
+
+    @pytest.mark.parametrize(
+        ('raw', 'enabled'), [('true', True), ('1', True), ('ON', True), ('false', False)]
+    )
+    def test_environment_switches_it_on(self, tmp_path, monkeypatch, raw, enabled):
+        monkeypatch.setenv('MONITORING_ENABLED', raw)
+
+        assert PerformanceMonitor(metrics_dir=tmp_path).is_enabled() is enabled
+
+    def test_environment_beats_the_settings_file(self, tmp_path, monkeypatch):
+        for name, value in self.ENV:
+            monkeypatch.setenv(name, value)
+
+        monitor = PerformanceMonitor(metrics_dir=tmp_path)
+
         assert monitor.collection_interval == 45
         assert monitor.pushgateway_url == 'http://env:9091'
         assert monitor.export_format == ['json', 'prometheus']
 
-    def test_config_priority_constructor_over_env(self, temp_metrics_dir, monkeypatch):
-        """Test that constructor parameters override environment variables."""
-        monkeypatch.setenv('MONITORING_ENABLED', 'false')
-        monkeypatch.setenv('MONITORING_INTERVAL', '45')
+    def test_arguments_beat_the_environment(self, tmp_path, monkeypatch):
+        for name, value in (*self.ENV, ('MONITORING_ENABLED', 'true')):
+            monkeypatch.setenv(name, value)
 
-        monitor = PerformanceMonitor(
-            enabled=True, collection_interval=10, metrics_dir=temp_metrics_dir
-        )
+        monitor = PerformanceMonitor(False, 10, 'http://arg:9091', ['json'], tmp_path)
 
-        assert monitor.enabled is True  # Constructor overrides env
-        assert monitor.collection_interval == 10  # Constructor overrides env
+        assert monitor.is_enabled() is False
+        assert (monitor.collection_interval, monitor.pushgateway_url) == (10, 'http://arg:9091')
+        assert monitor.export_format == ['json']
 
-    def test_metrics_directory_creation(self, temp_metrics_dir):
-        """Test that metrics directory is created when monitoring is enabled."""
-        metrics_path = temp_metrics_dir / 'test_metrics'
-        assert not metrics_path.exists()
+    def test_unreadable_value_falls_back_with_a_warning(self, tmp_path, monkeypatch, caplog):
+        monkeypatch.setenv('MONITORING_INTERVAL', 'often')
 
-        PerformanceMonitor(enabled=True, metrics_dir=metrics_path)
+        monitor = PerformanceMonitor(metrics_dir=tmp_path)
 
-        assert metrics_path.exists()
-        assert metrics_path.is_dir()
-
-    def test_container_type_detection(self, temp_metrics_dir, monkeypatch):
-        """Test that container type is detected from environment."""
-        monkeypatch.setenv('CONTAINER_TYPE', 'GPU_GTX1060_6GB')
-
-        monitor = PerformanceMonitor(enabled=True, metrics_dir=temp_metrics_dir)
-
-        assert monitor.container_type == 'GPU_GTX1060_6GB'
+        assert monitor.collection_interval == settings.MONITORING_INTERVAL
+        assert 'Invalid environment variable MONITORING_INTERVAL=often' in caplog.text
 
 
-class TestMetricsCollection:
-    """Test metrics collection functionality."""
-
-    def test_collect_metrics_snapshot_when_disabled(self, temp_metrics_dir):
-        """Test that snapshot returns empty dict when monitoring is disabled."""
-        monitor = PerformanceMonitor(enabled=False, metrics_dir=temp_metrics_dir)
-        snapshot = monitor.collect_metrics_snapshot()
-        assert snapshot == {}
-
-    def test_collect_metrics_snapshot_structure(self, temp_metrics_dir):
-        """Test the structure of collected metrics snapshot."""
-        monitor = PerformanceMonitor(enabled=True, metrics_dir=temp_metrics_dir)
-        snapshot = monitor.collect_metrics_snapshot()
-
-        assert 'timestamp' in snapshot
-        assert 'container_type' in snapshot
-        assert 'experiment_context' in snapshot
-        assert 'system' in snapshot
-        assert 'container' in snapshot
-
-        system = snapshot['system']
-        assert 'cpu' in system
-        assert 'memory' in system
-        assert 'disk_io' in system
-        assert 'network_io' in system
-
-        cpu = system['cpu']
-        assert 'percent' in cpu
-        assert 'count' in cpu
-        assert 'load_avg_1m' in cpu
-
-        memory = system['memory']
-        assert 'total' in memory
-        assert 'used' in memory
-        assert 'available' in memory
-        assert 'percent' in memory
-
-    def test_set_experiment_context(self, temp_metrics_dir):
-        """Test setting experiment context for metrics correlation."""
-        monitor = PerformanceMonitor(enabled=True, metrics_dir=temp_metrics_dir)
-
-        monitor.set_experiment_context(
-            molecule_id=5, molecule_symbols='H2O', basis_set='sto3g', optimizer='COBYLA'
-        )
-
-        assert monitor.experiment_context['molecule_id'] == 5
-        assert monitor.experiment_context['molecule_symbols'] == 'H2O'
-        assert monitor.experiment_context['basis_set'] == 'sto3g'
-        assert monitor.experiment_context['optimizer'] == 'COBYLA'
-
-    def test_experiment_context_in_snapshot(self, temp_metrics_dir):
-        """Test that experiment context is included in snapshot."""
-        monitor = PerformanceMonitor(enabled=True, metrics_dir=temp_metrics_dir)
-
-        monitor.set_experiment_context(molecule_id=0, molecule_symbols='H2')
+class TestSnapshot:
+    def test_everything_a_snapshot_holds(self, make_monitor, host, monkeypatch):
+        monkeypatch.setenv('HOSTNAME', 'abc')
+        monitor = make_monitor()
+        monitor.set_experiment_context(molecule_id=0, optimizer='COBYLA')
+        monitor.set_experiment_context(optimizer='SLSQP')
 
         snapshot = monitor.collect_metrics_snapshot()
 
-        assert snapshot['experiment_context']['molecule_id'] == 0
-        assert snapshot['experiment_context']['molecule_symbols'] == 'H2'
+        assert snapshot.pop('timestamp').endswith('+00:00')
+        assert snapshot == {
+            'container_type': 'GPU1',
+            'experiment_context': {'molecule_id': 0, 'optimizer': 'SLSQP'},
+            'system': {
+                'cpu': {
+                    'percent': 12.5,
+                    'count': 8,
+                    'load_avg_1m': 0.5,
+                    'load_avg_5m': 0.6,
+                    'load_avg_15m': 0.7,
+                },
+                'memory': {'total': 16384, 'used': 4096, 'available': 12288, 'percent': 25.0},
+                'swap': {'total': 100, 'used': 10, 'percent': 10.0},
+                'disk_io': {'read_bytes': 1, 'write_bytes': 2, 'read_count': 3, 'write_count': 4},
+                'network_io': dict.fromkeys(
+                    ('bytes_sent', 'bytes_recv', 'packets_sent', 'packets_recv'), 0
+                ),
+            },
+            'container': {'container_name': 'abc', 'docker_stats_available': False},
+        }
+        # it is stored with the result, so it has to survive JSON
+        json.dumps(snapshot)
 
-    def test_container_metrics_skip_subprocess_without_docker(self, temp_metrics_dir):
-        """Test that a missing docker binary short-circuits before spawning a process."""
-        monitor = PerformanceMonitor(enabled=True, metrics_dir=temp_metrics_dir)
+    def test_the_real_host_can_be_read(self, make_monitor):
+        system = make_monitor()._collect_system_metrics()
 
-        with (
-            patch(
-                'quantum_pipeline.monitoring.performance_monitor.shutil.which', return_value=None
-            ),
-            patch('quantum_pipeline.monitoring.performance_monitor.subprocess.run') as mock_run,
-        ):
-            container = monitor._collect_container_metrics()
+        assert 0 <= system['cpu']['percent'] <= 100 * system['cpu']['count']
+        assert 0 < system['memory']['used'] < system['memory']['total']
 
-        assert not mock_run.called
-        assert container['docker_stats_available'] is False
-        assert 'container_name' in container
+    def test_context_of_a_snapshot_does_not_change_later(self, make_monitor, host):
+        monitor = make_monitor()
+        monitor.set_experiment_context(molecule_id=0)
+        snapshot = monitor.collect_metrics_snapshot()
+
+        monitor.set_experiment_context(molecule_id=1)
+
+        assert snapshot['experiment_context'] == {'molecule_id': 0}
+
+    def test_nothing_is_collected_while_disabled(self, make_monitor, host):
+        monitor = make_monitor(enabled=False)
+        monitor.set_experiment_context(molecule_id=0)
+
+        assert monitor.collect_metrics_snapshot() == {}
+        assert monitor.experiment_context == {}
+        host.cpu_percent.assert_not_called()
+
+    def test_missing_load_average_is_zero(self, make_monitor, host):
+        with patch.object(performance_monitor.os, 'getloadavg', side_effect=OSError):
+            system = make_monitor()._collect_system_metrics()
+
+        assert system['cpu']['load_avg_1m'] == 0.0
+
+    def test_failure_becomes_part_of_the_snapshot(self, make_monitor, host):
+        """Monitoring must never end a run."""
+        host.cpu_percent.side_effect = RuntimeError('no /proc')
+
+        assert make_monitor().collect_metrics_snapshot()['system'] == {'error': 'no /proc'}
 
 
-class TestPrometheusExport:
-    """Test Prometheus export functionality."""
+class TestContainerStats:
+    TABLE = (
+        'CONTAINER\tCPU %\tMEM USAGE / LIMIT\tNET I/O\tBLOCK I/O\n'
+        'other\t1%\t1MiB / 2GiB\t1B / 2B\t3B / 4B\n'
+        'abc\t50.1%\t100MiB / 2GiB\t5kB / 6kB\t7MB / 8MB\n'
+    )
 
-    def test_build_vqe_exposition_format(self, temp_metrics_dir):
-        """Test conversion of VQE data to Prometheus format."""
-        monitor = PerformanceMonitor(enabled=True, metrics_dir=temp_metrics_dir)
+    @pytest.fixture
+    def stats(self, make_monitor, monkeypatch):
+        """Read the container's row out of what `docker stats` answered."""
+        monkeypatch.setenv('HOSTNAME', 'abc')
 
-        vqe_data = {
-            'container_type': 'CPU_TEST',
-            'molecule_id': 0,
-            'molecule_symbols': 'H2',
-            'basis_set': 'sto3g',
-            'optimizer': 'COBYLA',
-            'backend_type': 'CPU',
-            'total_time': 45.23,
-            'hamiltonian_time': 10.5,
-            'mapping_time': 2.3,
-            'vqe_time': 32.43,
-            'minimum_energy': -1.1744,
-            'iterations_count': 150,
-            'steps_count': 40,
-            'nfev': 150,
-            'nit': 40,
-            'budget_hit': 1,
-            'stop_reason': 'MAX_STEPS_REACHED',
-            'optimal_parameters_count': 4,
-            'reference_energy': -1.17447901,
-            'energy_error_hartree': 0.00007901,
-            'hf_deviation_score': 99.2,
+        def read(**answer):
+            with (
+                patch.object(performance_monitor.shutil, 'which', return_value='/usr/bin/docker'),
+                patch.object(performance_monitor.subprocess, 'run', **answer) as run,
+            ):
+                container = make_monitor()._collect_container_metrics()
+            assert run.call_args.args[0][:3] == ['/usr/bin/docker', 'stats', '--no-stream']
+            return container
+
+        return read
+
+    def test_own_row_is_picked(self, stats):
+        assert stats(return_value=SimpleNamespace(returncode=0, stdout=self.TABLE)) == {
+            'container_name': 'abc',
+            'docker_stats_available': True,
+            'cpu_percent': '50.1%',
+            'memory_usage': '100MiB / 2GiB',
+            'net_io': '5kB / 6kB',
+            'block_io': '7MB / 8MB',
         }
 
-        prometheus_output = build_vqe_exposition(vqe_data, monitor.container_type)
+    @pytest.mark.parametrize(
+        ('code', 'output'), [(1, TABLE), (0, 'other\t1%\t1\t2\t3\n'), (0, 'abc\t50.1%\n')]
+    )
+    def test_no_usable_row(self, stats, code, output):
+        container = stats(return_value=SimpleNamespace(returncode=code, stdout=output))
 
-        # Verify it's a non-empty string
-        assert isinstance(prometheus_output, str)
-        assert len(prometheus_output) > 0
+        assert container == {'container_name': 'abc', 'docker_stats_available': False}
 
-        # Verify key metrics are present
-        assert 'qp_vqe_total_time' in prometheus_output
-        assert 'qp_vqe_minimum_energy' in prometheus_output
-        assert 'qp_vqe_hf_deviation_score' in prometheus_output
-        assert 'qp_vqe_iterations_count' in prometheus_output
+    def test_docker_that_does_not_answer(self, stats):
+        assert stats(side_effect=TimeoutError('10 s'))['error'] == '10 s'
 
-        # Step and stop-state metrics: numbers become samples, the message is a label
-        assert 'qp_vqe_steps_count{' in prometheus_output
-        assert 'qp_vqe_nfev{' in prometheus_output
-        assert 'qp_vqe_nit{' in prometheus_output
-        assert any(
-            line.startswith('qp_vqe_budget_hit{') and line.endswith(' 1')
-            for line in prometheus_output.splitlines()
-        )
-        assert 'stop_reason="MAX_STEPS_REACHED"' in prometheus_output
-        assert 'qp_vqe_stop_reason' not in prometheus_output
 
-        # Verify labels are present
-        assert 'container_type="CPU_TEST"' in prometheus_output
-        assert 'molecule_symbols="H2"' in prometheus_output
-        assert 'basis_set="sto3g"' in prometheus_output
-        assert 'optimizer="COBYLA"' in prometheus_output
-
-        # Verify calculated efficiency metrics
-        assert 'qp_vqe_iterations_per_second' in prometheus_output
-        assert 'qp_vqe_time_per_iteration' in prometheus_output
-        assert 'qp_vqe_efficiency' in prometheus_output
-
-    def test_prometheus_export_with_missing_data(self, temp_metrics_dir):
-        """Test Prometheus export handles missing optional data gracefully."""
-        monitor = PerformanceMonitor(enabled=True, metrics_dir=temp_metrics_dir)
-
-        vqe_data = {
-            'container_type': 'CPU',
-            'molecule_id': 0,
-            'total_time': 45.23,
-            'minimum_energy': -1.1744,
-        }
-
-        # Should not raise an exception
-        prometheus_output = build_vqe_exposition(vqe_data, monitor.container_type)
-        assert isinstance(prometheus_output, str)
-
-    def test_electronic_and_core_energies_exported(self):
-        vqe_data = {
-            'minimum_energy': -9.65,
-            'electronic_minimum_energy': -1.85,
-            'core_energy': -7.8,
-        }
-
-        output = build_vqe_exposition(vqe_data, 'CPU')
-
-        assert 'qp_vqe_electronic_minimum_energy' in output
-        assert 'qp_vqe_core_energy' in output
-
-    def test_none_core_energy_emits_no_sample(self):
-        output = build_vqe_exposition({'minimum_energy': -1.135, 'core_energy': None}, 'CPU')
-
-        assert 'qp_vqe_core_energy' not in output
-
-    @patch('requests.post')
-    def test_export_vqe_metrics_to_pushgateway(self, mock_post, temp_metrics_dir):
-        """Test exporting VQE metrics to Prometheus PushGateway."""
-        mock_post.return_value.status_code = 200
-
-        monitor = PerformanceMonitor(
-            enabled=True, pushgateway_url='http://test:9091', metrics_dir=temp_metrics_dir
-        )
-
-        vqe_data = {
-            'container_type': 'CPU',
-            'molecule_id': 0,
-            'molecule_symbols': 'H2',
-            'total_time': 45.23,
-            'minimum_energy': -1.1744,
-        }
-
-        monitor.export_vqe_metrics_immediate(vqe_data)
-
-        # Verify POST was called
-        assert mock_post.called
-        call_args = mock_post.call_args
-
-        # Verify URL
-        assert 'http://test:9091/metrics/job/' in call_args[0][0]
-
-        # Verify headers
-        assert call_args[1]['headers']['Content-Type'] == 'text/plain'
-
-    @patch('requests.post')
-    def test_export_vqe_metrics_json_format_skips_pushgateway(self, mock_post, temp_metrics_dir):
-        """Test VQE metrics are not pushed when the export format excludes prometheus."""
-        monitor = PerformanceMonitor(
-            enabled=True,
-            pushgateway_url='http://test:9091',
-            metrics_dir=temp_metrics_dir,
-            export_format=['json'],
+class TestVQEText:
+    def test_labels_metrics_and_ratios(self):
+        text = build_vqe_exposition(
+            {
+                'container_type': 'cpu',
+                'molecule_id': 3,
+                'molecule_symbols': 'H2O',
+                'optimizer': 'a"b\\c\nd',
+                'geometry_scale': 1.25,
+                'vqe_time': 32.0,
+                'minimum_energy': -75.0,
+                'budget_hit': 1,
+                'core_energy': 0.0,
+                'reference_energy': None,
+                'nit': True,  # a flag is not a number
+                'unknown_metric': 5,
+            },
+            'default',
         )
 
-        monitor.export_vqe_metrics_immediate({'total_time': 45.23, 'molecule_symbols': 'H2'})
+        labels = (
+            'container_type="cpu",molecule_id="3",molecule_symbols="H2O",basis_set="unknown",'
+            'optimizer="a\\"b\\\\c\\nd",backend_type="unknown",stop_reason="unknown",'
+            'geometry_scale="1.25"'
+        )
+        assert text == (
+            f'qp_vqe_vqe_time{{{labels}}} 32.0\n'
+            f'qp_vqe_minimum_energy{{{labels}}} -75.0\n'
+            f'qp_vqe_core_energy{{{labels}}} 0.0\n'
+            f'qp_vqe_budget_hit{{{labels}}} 1\n'
+        )
 
-        assert not mock_post.called
+    def test_container_type_of_the_monitor_is_the_fallback(self):
+        assert 'container_type="GPU1"' in build_vqe_exposition({'vqe_time': 1.0}, 'GPU1')
 
-    @patch('requests.post')
-    def test_export_vqe_metrics_disabled_monitoring(self, mock_post, temp_metrics_dir):
-        """Test that VQE metrics are not exported when monitoring is disabled."""
-        monitor = PerformanceMonitor(enabled=False, metrics_dir=temp_metrics_dir)
+    def test_every_known_metric_is_exported(self):
+        text = build_vqe_exposition(dict.fromkeys(VQE_METRIC_NAMES, 1.0), 'cpu')
 
-        vqe_data = {'total_time': 45.23}
-        monitor.export_vqe_metrics_immediate(vqe_data)
+        assert all(f'\nqp_vqe_{name}{{' in f'\n{text}' for name in VQE_METRIC_NAMES)
+        assert '\nqp_vqe_efficiency{' in text
 
-        # Verify POST was NOT called
-        assert not mock_post.called
-
-
-class TestDerivedVQERatios:
-    """Ratios must be omitted rather than published with a wrong value."""
-
-    def test_ratios_computed_from_complete_data(self):
-        ratios = derive_vqe_ratios(
+    def test_ratios(self):
+        assert derive_vqe_ratios(
             {
                 'vqe_time': 32.0,
                 'total_time': 40.0,
                 'iterations_count': 160,
-                'hamiltonian_time': 6.0,
-                'mapping_time': 2.0,
+                'hamiltonian_time': 5.0,
+                'mapping_time': 1.0,
             }
-        )
-
-        assert ratios['iterations_per_second'] == pytest.approx(5.0)
-        assert ratios['time_per_iteration'] == pytest.approx(0.2)
-        assert ratios['overhead_ratio'] == pytest.approx(0.25)
-        assert ratios['efficiency'] == pytest.approx(0.8)
-        assert ratios['setup_ratio'] == pytest.approx(0.2)
-
-    def test_setup_ratio_omitted_when_total_time_missing(self):
-        """Previously emitted a bogus 0 instead of skipping the sample."""
-        ratios = derive_vqe_ratios(
-            {'vqe_time': 32.0, 'hamiltonian_time': 6.0, 'mapping_time': 2.0}
-        )
-
-        assert 'setup_ratio' not in ratios
-
-    def test_zero_vqe_time_does_not_produce_ratios(self):
-        """A fast-path run with vqe_time == 0 must not divide by zero."""
-        ratios = derive_vqe_ratios({'vqe_time': 0.0, 'total_time': 5.0, 'iterations_count': 10})
-
-        assert 'iterations_per_second' not in ratios
-        assert 'time_per_iteration' not in ratios
-        assert 'overhead_ratio' not in ratios
-        assert 'efficiency' not in ratios
-
-    def test_zero_valued_metrics_are_still_published(self):
-        """A genuine 0.0 timing is data, not a missing value."""
-        exposition = build_vqe_exposition({'vqe_time': 0.0, 'molecule_symbols': 'H2'}, 'CPU')
-
-        assert 'qp_vqe_vqe_time' in exposition
-
-    def test_label_values_are_escaped(self):
-        exposition = build_vqe_exposition({'optimizer': 'a"b\\c', 'total_time': 1.0}, 'CPU')
-
-        assert r'optimizer="a\"b\\c"' in exposition
-
-
-class TestJSONExport:
-    """Test JSON export functionality."""
-
-    def test_json_export_system_only(self, temp_metrics_dir):
-        """System-only export lands in a single system_metrics_*.jsonl file."""
-        monitor = PerformanceMonitor(
-            enabled=True, export_format=['json'], metrics_dir=temp_metrics_dir
-        )
-
-        metrics = {
-            'timestamp': '2025-01-01T00:00:00',
-            'container_type': 'test',
-            'system': {'cpu': {'percent': 50.0}},
-            'container': {},
+        ) == {
+            'iterations_per_second': 5.0,
+            'time_per_iteration': 0.2,
+            'overhead_ratio': 0.25,
+            'efficiency': 0.8,
+            'setup_ratio': 0.15,
         }
 
-        monitor.export_system_json(metrics)
+    @pytest.mark.parametrize(
+        ('data', 'known'),
+        [
+            # a very short run can measure 0 s: leave the ratio out instead of dividing by it
+            ({'vqe_time': 0.0, 'total_time': 5.0, 'iterations_count': 10}, set()),
+            ({'vqe_time': 1.0, 'iterations_count': 0}, set()),
+            ({'vqe_time': 1.0, 'total_time': 0.0}, set()),
+            ({'vqe_time': 1.0, 'hamiltonian_time': 6.0, 'mapping_time': 2.0}, set()),
+            ({'total_time': 5.0, 'hamiltonian_time': 6.0}, set()),
+            ({'total_time': 5.0, 'mapping_time': 6.0}, set()),
+            ({'total_time': 5.0, 'hamiltonian_time': 1, 'mapping_time': 1}, {'setup_ratio'}),
+        ],
+    )
+    def test_ratios_with_a_missing_part_are_left_out(self, data, known):
+        assert derive_vqe_ratios(data).keys() == known
 
-        json_files = list(temp_metrics_dir.glob('system_metrics_*.jsonl'))
-        assert len(json_files) > 0
 
-    def test_json_export_appends_one_line_per_tick(self, temp_metrics_dir):
-        """Test that repeated exports append lines to a single file."""
-        monitor = PerformanceMonitor(
-            enabled=True, export_format=['json'], metrics_dir=temp_metrics_dir
+def test_system_text():
+    assert build_system_exposition(SYSTEM, 'cpu', 7.5) == (
+        'qp_sys_cpu_percent{container_type="cpu"} 12.5\n'
+        'qp_sys_cpu_load_1m{container_type="cpu"} 0.5\n'
+        'qp_sys_memory_percent{container_type="cpu"} 25.0\n'
+        'qp_sys_memory_used_bytes{container_type="cpu"} 4096\n'
+        'qp_sys_uptime_seconds{container_type="cpu"} 7.5\n'
+    )
+    assert build_system_exposition({}, 'cpu', 0.0) == (
+        'qp_sys_uptime_seconds{container_type="cpu"} 0.0\n'
+    )
+
+
+class TestPush:
+    RUN: dict = {'molecule_symbols': 'H2', 'optimizer': 'COBYLA', 'vqe_time': 1.0}  # noqa: RUF012
+
+    @pytest.mark.parametrize(
+        ('scale', 'extra'),
+        [
+            ({}, ''),
+            ({'geometry_scale': 1.0}, ''),
+            ({'geometry_scale': 1.25}, '/geometry_scale/1.25'),
+        ],
+    )
+    def test_address_and_text(self, make_monitor, post, scale, extra):
+        """The PushGateway keeps one set of values per address: a scaled run must not replace
+        the unscaled one, and an unscaled run must replace its values from before 3.2.0."""
+        run = {**self.RUN, **scale}
+
+        make_monitor().export_vqe_metrics_immediate(run)
+
+        post.assert_called_once_with(
+            'http://push:9091/metrics/job/qp-vqe/container_type/GPU1/molecule/H2/optimizer/COBYLA'
+            + extra,
+            data=build_vqe_exposition(run, 'GPU1'),
+            headers={'Content-Type': 'text/plain'},
+            timeout=10,
         )
 
-        metrics = {
-            'timestamp': '2025-01-01T00:00:00',
-            'container_type': 'test',
-            'system': {'cpu': {'percent': 50.0}},
-            'container': {},
-        }
+    @pytest.mark.parametrize(
+        ('overrides', 'run', 'sent'),
+        [
+            ({'export_format': ['both']}, RUN, True),
+            ({'export_format': ['json']}, RUN, False),
+            ({'enabled': False}, RUN, False),
+            ({'pushgateway_url': ''}, RUN, False),
+            ({}, {'molecule_symbols': 'H2'}, False),  # no number in it
+        ],
+    )
+    def test_when_a_run_is_pushed(self, make_monitor, post, overrides, run, sent):
+        make_monitor(**overrides).export_vqe_metrics_immediate(run)
 
-        monitor.export_system_json(metrics)
-        monitor.export_system_json(metrics)
+        assert post.called is sent
 
-        json_files = list(temp_metrics_dir.glob('system_metrics_*.jsonl'))
-        assert len(json_files) == 1
-        lines = json_files[0].read_text().splitlines()
-        assert len(lines) == 2
-        assert all(json.loads(line) == metrics for line in lines)
+    def test_refused_or_unreachable_is_only_logged(self, make_monitor, post, caplog):
+        """The results of a long run must not be lost over a metric."""
+        monitor = make_monitor()
+
+        post.return_value = SimpleNamespace(status_code=400, text='bad line')
+        monitor.export_vqe_metrics_immediate(self.RUN)
+        assert 'status 400' in caplog.text
+        assert 'bad line' in caplog.text
+
+        post.side_effect = ConnectionError('refused')
+        monitor.export_vqe_metrics_immediate(self.RUN)
+        assert 'Failed to export VQE metrics' in caplog.text
+
+    def test_system_metrics_have_their_own_job(self, make_monitor, post):
+        monitor = make_monitor()
+        monitor._start_time = time.time() - 100
+
+        monitor.export_system_prometheus({'system': SYSTEM})
+
+        assert post.call_args.args == ('http://push:9091/metrics/job/qp-sys-gpu1',)
+        *_, uptime = post.call_args.kwargs['data'].split()
+        assert 100 <= float(uptime) < 160
+
+        make_monitor(pushgateway_url='').export_system_prometheus({'system': SYSTEM})
+        post.assert_called_once()
 
 
-class TestMonitoringThread:
-    """Test background monitoring thread functionality."""
+class TestBackgroundLoop:
+    @staticmethod
+    def _loop(monitor, *snapshots):
+        """Run the loop here, not in a thread; it ends after the last snapshot."""
+        monitor.collection_interval = 0
+        pending = list(snapshots)
 
-    def test_start_monitoring_thread(self, temp_metrics_dir):
-        """Test starting the monitoring thread."""
-        monitor = PerformanceMonitor(
-            enabled=True, collection_interval=1, metrics_dir=temp_metrics_dir
+        def collect():
+            snapshot = pending.pop(0)
+            if not pending:
+                monitor._stop_event.set()
+            if isinstance(snapshot, Exception):
+                raise snapshot
+            return snapshot
+
+        with patch.object(monitor, 'collect_metrics_snapshot', side_effect=collect):
+            monitor._monitoring_loop()
+
+    def test_each_tick_is_written_and_pushed(self, make_monitor, post, tmp_path):
+        first, second = ({'system': SYSTEM, 'tick': i} for i in (1, 2))
+
+        self._loop(make_monitor(), first, second)
+
+        lines = (tmp_path / 'metrics' / 'system_metrics_gpu1.jsonl').read_text().splitlines()
+        assert [json.loads(line) for line in lines] == [first, second]
+        assert post.call_count == 2
+
+    @pytest.mark.parametrize(
+        ('formats', 'written', 'pushed'),
+        [
+            (['json'], True, False),
+            (['prometheus'], False, True),
+            (['both'], True, True),
+            ([], False, False),
+        ],
+    )
+    def test_only_the_chosen_formats(self, make_monitor, post, tmp_path, formats, written, pushed):
+        self._loop(make_monitor(export_format=formats), {'system': SYSTEM})
+
+        assert bool(list((tmp_path / 'metrics').iterdir())) is written
+        assert post.called is pushed
+
+    def test_failed_ticks_are_skipped_and_the_loop_goes_on(self, make_monitor, post, tmp_path):
+        good = {'system': SYSTEM}
+
+        self._loop(
+            make_monitor(),
+            {'error': 'x'},
+            {'system': {'error': 'x'}},
+            RuntimeError('unexpected'),
+            good,
         )
 
-        monitor.start_monitoring()
+        path = tmp_path / 'metrics' / 'system_metrics_gpu1.jsonl'
+        assert [json.loads(line) for line in path.read_text().splitlines()] == [good]
 
-        # Verify thread started
-        assert monitor.monitoring_thread is not None
-        assert monitor.monitoring_thread.is_alive()
+    def test_unwritable_file_does_not_stop_the_push(self, make_monitor, post, caplog):
+        monitor = make_monitor()
+        monitor.metrics_dir = monitor.metrics_dir / 'missing'
 
-        # Clean up
-        monitor.stop_monitoring()
+        self._loop(monitor, {'system': SYSTEM})
 
-    def test_stop_monitoring(self, temp_metrics_dir):
-        """Test stopping the monitoring thread."""
-        monitor = PerformanceMonitor(
-            enabled=True, collection_interval=1, metrics_dir=temp_metrics_dir
-        )
+        assert 'Failed to export system JSON metrics' in caplog.text
+        post.assert_called_once()
 
-        monitor.start_monitoring()
-        assert monitor.monitoring_thread.is_alive()
 
-        monitor.stop_monitoring()
-        monitor.monitoring_thread.join(timeout=1.0)
+class TestThread:
+    @pytest.fixture
+    def ticks(self, make_monitor):
+        """A monitor whose snapshots only announce themselves."""
+        monitor, ticked = make_monitor(), threading.Event()
+        with patch.object(
+            monitor, 'collect_metrics_snapshot', side_effect=lambda: ticked.set() or {'error': ''}
+        ):
+            yield monitor, ticked
 
-        # Verify thread stopped
-        assert not monitor.monitoring_thread.is_alive()
-
-    def test_monitoring_thread_not_started_when_disabled(self, temp_metrics_dir):
-        """Test that monitoring thread is not started when monitoring is disabled."""
-        monitor = PerformanceMonitor(enabled=False, metrics_dir=temp_metrics_dir)
-
-        monitor.start_monitoring()
-
-        # Thread should not be created
-        assert monitor.monitoring_thread is None
-
-    def test_context_manager_starts_and_stops_thread(self, temp_metrics_dir):
-        """Test that context manager properly starts and stops monitoring."""
-        monitor = PerformanceMonitor(
-            enabled=True, collection_interval=1, metrics_dir=temp_metrics_dir
-        )
+    def test_runs_inside_the_block_and_stops_without_waiting_for_the_interval(self, ticks):
+        monitor, ticked = ticks
+        started = time.monotonic()
 
         with monitor:
-            assert monitor.monitoring_thread is not None
-            assert monitor.monitoring_thread.is_alive()
+            assert ticked.wait(10)
+            thread = monitor.monitoring_thread
+            monitor.start_monitoring()  # a second start keeps the running thread
+            assert monitor.monitoring_thread is thread
 
-        # After context exit, thread should be stopped
-        monitor.monitoring_thread.join(timeout=1.0)
-        assert not monitor.monitoring_thread.is_alive()
+        assert not thread.is_alive()
+        assert time.monotonic() - started < 60  # the interval is an hour
 
-
-class TestGlobalMonitorFunctions:
-    """Test global convenience functions."""
-
-    def test_get_performance_monitor_singleton(self, clean_global_monitor):
-        """Test that get_performance_monitor returns a singleton."""
-        monitor1 = get_performance_monitor()
-        monitor2 = get_performance_monitor()
-
-        assert monitor1 is monitor2
-
-    def test_init_performance_monitoring(self, clean_global_monitor, temp_metrics_dir):
-        """Test initializing performance monitoring globally."""
-        monitor = init_performance_monitoring(
-            enabled=True, collection_interval=30, metrics_dir=temp_metrics_dir
-        )
-
-        assert monitor.enabled is True
-        assert monitor.collection_interval == 30
-
-        # Verify it's the global instance
-        global_monitor = get_performance_monitor()
-        assert global_monitor is monitor
-
-    def test_is_monitoring_enabled_function(self, clean_global_monitor, temp_metrics_dir):
-        """Test is_monitoring_enabled convenience function."""
-        init_performance_monitoring(enabled=True, metrics_dir=temp_metrics_dir)
-
-        assert is_monitoring_enabled() is True
-
-    def test_collect_performance_snapshot_function(self, clean_global_monitor, temp_metrics_dir):
-        """Test collect_performance_snapshot convenience function."""
-        init_performance_monitoring(enabled=True, metrics_dir=temp_metrics_dir)
-
-        snapshot = collect_performance_snapshot()
-
-        assert snapshot is not None
-        assert 'timestamp' in snapshot
-
-
-class TestConfigurationEdgeCases:
-    """Test edge cases and error handling."""
-
-    def test_invalid_env_var_collection_interval(self, temp_metrics_dir, monkeypatch, caplog):
-        """Test handling of invalid collection interval from env var."""
-        monkeypatch.setenv('MONITORING_INTERVAL', 'not_a_number')
-
-        monitor = PerformanceMonitor(metrics_dir=temp_metrics_dir)
-
-        # Should fall back to settings default
-        from quantum_pipeline.configs import settings
-
-        assert monitor.collection_interval == settings.MONITORING_INTERVAL
-
-    def test_export_format_both_expands_to_list(self, temp_metrics_dir):
-        """Test that 'both' export format is expanded correctly."""
-        monitor = PerformanceMonitor(
-            enabled=True, export_format=['both'], metrics_dir=temp_metrics_dir
-        )
-
-        # When checking for formats, 'both' should work
-        assert 'both' in monitor.export_format
-
-    @patch('requests.post')
-    def test_pushgateway_connection_failure_handling(self, mock_post, temp_metrics_dir):
-        """Test handling of PushGateway connection failure."""
-        mock_post.side_effect = Exception('Connection refused')
-
-        monitor = PerformanceMonitor(
-            enabled=True, pushgateway_url='http://unreachable:9091', metrics_dir=temp_metrics_dir
-        )
-
-        vqe_data = {'total_time': 45.23}
-
-        # Should not raise exception
-        monitor.export_vqe_metrics_immediate(vqe_data)
-
-    def test_metrics_collection_failure_handling(self, temp_metrics_dir):
-        """Test handling of metrics collection failure."""
-        monitor = PerformanceMonitor(enabled=True, metrics_dir=temp_metrics_dir)
-
-        with patch('psutil.cpu_percent', side_effect=Exception('Mock error')):
-            snapshot = monitor.collect_metrics_snapshot()
-
-            # Should return snapshot with error in system metrics instead of raising
-            assert 'system' in snapshot
-            assert 'error' in snapshot['system']
-
-
-@pytest.mark.slow
-class TestPerformanceMonitorIntegration:
-    """Integration tests for complete monitoring workflows."""
-
-    @patch('requests.post')
-    def test_complete_vqe_monitoring_workflow(self, mock_post, temp_metrics_dir):
-        """Test complete workflow: context → collect → export."""
-        mock_post.return_value.status_code = 200
-
-        monitor = PerformanceMonitor(
-            enabled=True,
-            collection_interval=30,
-            pushgateway_url='http://test:9091',
-            export_format=['json', 'prometheus'],
-            metrics_dir=temp_metrics_dir,
-        )
-
-        # Step 1: Set experiment context
-        monitor.set_experiment_context(
-            molecule_id=0,
-            molecule_symbols='H2',
-            basis_set='sto3g',
-            optimizer='COBYLA',
-            backend_type='CPU',
-        )
-
-        # Step 2: Collect before snapshot
-        snapshot_before = monitor.collect_metrics_snapshot()
-        assert snapshot_before is not None
-
-        # Step 3: Simulate VQE execution
-        time.sleep(0.1)
-
-        # Step 4: Collect after snapshot
-        snapshot_after = monitor.collect_metrics_snapshot()
-        assert snapshot_after is not None
-
-        # Step 5: Export VQE metrics
-        vqe_data = {
-            'container_type': 'CPU',
-            'molecule_id': 0,
-            'molecule_symbols': 'H2',
-            'basis_set': 'sto3g',
-            'optimizer': 'COBYLA',
-            'backend_type': 'CPU',
-            'total_time': 45.23,
-            'vqe_time': 32.43,
-            'minimum_energy': -1.1744,
-            'iterations_count': 150,
-        }
-
-        monitor.export_vqe_metrics_immediate(vqe_data)
-
-        # Verify POST was called
-        assert mock_post.called
-
-    def test_monitoring_with_context_manager(self, temp_metrics_dir):
-        """Test using monitoring with context manager pattern."""
-        monitor = PerformanceMonitor(
-            enabled=True,
-            collection_interval=1,
-            export_format=['json'],
-            metrics_dir=temp_metrics_dir,
-        )
+    def test_can_be_started_again(self, ticks):
+        monitor, ticked = ticks
+        with monitor:
+            assert ticked.wait(10)
+        ticked.clear()
 
         with monitor:
-            monitor.set_experiment_context(molecule_id=0)
+            assert ticked.wait(10)
 
-            snapshot = monitor.collect_metrics_snapshot()
-            assert snapshot is not None
+    def test_disabled_monitor_starts_no_thread(self, make_monitor):
+        with make_monitor(enabled=False) as monitor:
+            monitor.start_monitoring()
+            assert monitor.monitoring_thread is None
 
-            # Give thread time to collect at least one metric
-            time.sleep(0.3)
+    def test_stopping_without_a_thread_does_nothing(self, make_monitor):
+        make_monitor().stop_monitoring()
 
-        # After context exit, check that system metrics were collected
-        system_json_files = list(temp_metrics_dir.glob('system_metrics_*.jsonl'))
-        assert len(system_json_files) >= 1
+    def test_waits_for_a_slow_snapshot(self, make_monitor):
+        """Cut off after the interval, it could still write its file while the process exits."""
+        monitor = make_monitor(collection_interval=5)
+
+        with patch('quantum_pipeline.monitoring.performance_monitor.threading.Thread') as thread:
+            monitor.start_monitoring()
+            monitor.stop_monitoring()
+
+        assert thread.return_value.join.call_args.kwargs['timeout'] > 5
+        assert thread.call_args.kwargs['daemon'] is False
+
+
+class TestGlobalMonitor:
+    @pytest.fixture(autouse=True)
+    def none_yet(self, monkeypatch):
+        monkeypatch.setattr(performance_monitor, '_global_monitor', None)
+
+    def test_one_monitor_is_shared(self, caplog):
+        monitor = get_performance_monitor()
+
+        assert get_performance_monitor(enabled=True) is monitor
+        assert "ignoring arguments: ['enabled']" in caplog.text
+
+    def test_initialising_replaces_it(self, tmp_path):
+        before = get_performance_monitor()
+
+        after = init_performance_monitoring(enabled=True, metrics_dir=tmp_path)
+
+        assert get_performance_monitor() is after is not before
+        assert after.is_enabled() is True

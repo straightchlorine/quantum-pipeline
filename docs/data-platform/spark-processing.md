@@ -101,10 +101,10 @@ Produced by the `quantum_feature_processing` DAG and stored under
 
 | Table | Key Columns | Partition Columns | Purpose |
 |-------|-------------|-------------------|---------|
-| `molecules` | experiment_id, molecule_id | processing_date | Geometry, symbols, masses, charge |
-| `ansatz_info` | experiment_id, molecule_id | processing_date, basis_set | QASM circuit, repetitions, ansatz name, initialization strategy |
-| `performance_metrics` | experiment_id, molecule_id, basis_set | processing_date, basis_set | Timing breakdown, `performance_start` / `performance_end` |
-| `vqe_results` | experiment_id, molecule_id, basis_set | processing_date, basis_set, backend | Energy, evaluation count (`total_iterations`), `nfev`, `nit`, optimizer, `exact_estimator` flag |
+| `molecules` | experiment_id | processing_date | Geometry, symbols, masses, charge |
+| `ansatz_info` | experiment_id | processing_date, basis_set | QASM circuit, repetitions, ansatz name, initialization strategy |
+| `performance_metrics` | experiment_id | processing_date, basis_set | Timing breakdown, `performance_start` / `performance_end` |
+| `vqe_results` | experiment_id | processing_date, basis_set, backend | Energy, evaluation count (`total_iterations`), `nfev`, `nit`, optimizer, `exact_estimator` flag, `geometry_scale` |
 | `initial_parameters` | parameter_id | processing_date, basis_set | Starting parameter values, one row per parameter |
 | `optimal_parameters` | parameter_id | processing_date, basis_set | Best parameter values, one row per parameter |
 | `vqe_iterations` | iteration_id | processing_date, basis_set, backend | Per-evaluation energy, std, energy and parameter deltas, running minimum |
@@ -153,6 +153,9 @@ Many names still say iteration, such as `iteration_step`, `total_iterations` and
 `iteration_step` counts evaluations from 1. The number of optimiser steps is `nit`
 in `vqe_results`. No table holds step rows, because the Kafka record does not
 carry them.
+
+`molecule_name` is the same at every [`--geometry-scale`](../usage/configuration.md#-geometry-scale),
+so use `geometry_scale` to tell the runs apart.
 
 At evaluation 1 there is no previous point, so its delta columns (such as
 `energy_delta` and `mean_param_change`) are empty. The rolling and trajectory

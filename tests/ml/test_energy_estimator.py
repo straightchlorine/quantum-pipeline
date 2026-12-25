@@ -1,7 +1,6 @@
-"""Tests for quantum_pipeline.ml.energy."""
+"""Predicting the final energy of a run from its first part."""
 
-from __future__ import annotations
-
+import logging
 from contextlib import nullcontext
 
 import numpy as np
@@ -9,498 +8,315 @@ import pandas as pd
 import pytest
 
 from quantum_pipeline.ml.energy.estimator import EnergyEstimator
-from quantum_pipeline.ml.energy.features import extract_features_at_fraction
+from quantum_pipeline.ml.energy.features import (
+    ALL_FEATURES,
+    COMPLETION_FRACS,
+    extract_features_at_fraction,
+)
 from quantum_pipeline.ml.energy.results import EnergyEstimatorResults, EvaluationResult
 from quantum_pipeline.ml.energy.synthetic import generate_synthetic_trajectories
-from quantum_pipeline.ml.schema import FIRST_ITERATION
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+SMALL = {'xgb_params': {'n_estimators': 30, 'learning_rate': 0.3}}
 
 
 @pytest.fixture(scope='module')
-def small_traj() -> pd.DataFrame:
-    """Minimal synthetic trajectory: 4 molecules, 100 runs, fast."""
-    return generate_synthetic_trajectories(n_runs=80, max_iter=40, seed=0)
+def trajectories():
+    return generate_synthetic_trajectories(n_runs=60, max_iter=40, seed=0)
 
 
-@pytest.fixture(scope='module')
-def medium_traj() -> pd.DataFrame:
-    """Larger trajectory dataset for model quality tests."""
-    return generate_synthetic_trajectories(n_runs=200, max_iter=80, seed=1)
+def _run(energies, **columns):
+    steps = range(1, len(energies) + 1)
+    return pd.DataFrame(
+        {'experiment_id': 'run', 'iteration_step': steps, 'energy': energies, **columns}
+    )
 
 
-@pytest.fixture(scope='module')
-def fitted_estimator(medium_traj: pd.DataFrame) -> EnergyEstimator:
-    """Train energy estimator once, share across all tests."""
-    est = EnergyEstimator(completion_fracs=[0.25, 0.5, 0.75])
-    est.fit_evaluate(medium_traj)
-    return est
+class TestFeatures:
+    KNOWN = _run(
+        [-1.0, -1.5, -1.4, -1.4, -1.8, -1.9, -9.0],
+        molecule_name='H2',
+        num_qubits=4,
+        ansatz_reps=2,
+        optimizer='COBYLA',
+        basis_set='sto3g',
+        final_energy=-9.5,
+    )
 
+    def test_values_of_a_known_run(self):
+        """Half of 7 steps, rounded up, are the first 4."""
+        features = extract_features_at_fraction(self.KNOWN, 0.5).iloc[0].to_dict()
 
-@pytest.fixture(scope='module')
-def estimator_results(medium_traj: pd.DataFrame) -> tuple[EnergyEstimator, EnergyEstimatorResults]:
-    """Estimator and results from the single training run."""
-    est = EnergyEstimator(completion_fracs=[0.25, 0.5, 0.75])
-    results = est.fit_evaluate(medium_traj)
-    return est, results
-
-
-# ---------------------------------------------------------------------------
-# generate_synthetic_trajectories
-# ---------------------------------------------------------------------------
-
-
-class TestGenerateSyntheticTrajectories:
-    def test_returns_dataframe(self, small_traj: pd.DataFrame) -> None:
-        assert isinstance(small_traj, pd.DataFrame)
-
-    def test_required_columns_present(self, small_traj: pd.DataFrame) -> None:
-        required = {
-            'experiment_id',
-            'molecule_name',
-            'num_qubits',
-            'optimizer',
-            'basis_set',
-            'ansatz_reps',
-            'iteration_step',
-            'energy',
-            'cumulative_min_energy',
-            'energy_delta',
-            'parameter_delta_norm',
-            'final_energy',
-            'converged',
+        assert features == {
+            'experiment_id': 'run',
+            'molecule_name': 'H2',
+            'cumulative_min_energy': -1.5,
+            'current_energy': -1.4,
+            'energy_slope': pytest.approx(-0.11),
+            'energy_improvement_rate': pytest.approx(0.125),
+            'energy_delta_mean': pytest.approx(-0.4 / 3),
+            'energy_delta_std': pytest.approx(np.std([-0.5, 0.1, 0.0])),
+            'energy_moving_std': pytest.approx(0.036875**0.5),
+            'steps_since_improvement': 2,
+            'num_steps_observed': 4,
+            'num_qubits': 4,
+            'ansatz_reps': 2,
+            'optimizer': 'COBYLA',
+            'basis_set': 'sto3g',
+            'final_energy': -9.5,
         }
-        assert required.issubset(set(small_traj.columns))
+        assert set(ALL_FEATURES) < set(features)
 
-    def test_multiple_molecules(self, small_traj: pd.DataFrame) -> None:
-        assert small_traj['molecule_name'].nunique() >= 2
-
-    def test_iteration_steps_are_one_indexed(self, small_traj: pd.DataFrame) -> None:
-        """Must match ml_iteration_features, where VQESolver.current_iter starts at 1."""
-        min_step = small_traj.groupby('experiment_id')['iteration_step'].min()
-        assert (min_step == FIRST_ITERATION).all()
-
-    def test_cumulative_min_is_monotone_per_experiment(self, small_traj: pd.DataFrame) -> None:
-        for _, grp in small_traj.groupby('experiment_id'):
-            grp = grp.sort_values('iteration_step')
-            cummin = grp['cumulative_min_energy'].values
-            assert np.all(np.diff(cummin) <= 1e-9), 'cumulative_min_energy must be non-increasing'
-
-    def test_energy_in_plausible_range(self, small_traj: pd.DataFrame) -> None:
-        # Energies should be negative for molecular systems
-        assert (small_traj['energy'] < 0).all()
-
-    def test_only_the_first_step_deltas_are_null(self, small_traj: pd.DataFrame) -> None:
-        """VQESolver leaves both delta columns None on step 1; nothing else may be null."""
-        first_steps = small_traj['iteration_step'] == FIRST_ITERATION
-        delta_cols = ['energy_delta', 'parameter_delta_norm']
-
-        for col in delta_cols:
-            assert small_traj.loc[first_steps, col].isnull().all()
-            assert small_traj.loc[~first_steps, col].notnull().all()
-        assert not small_traj.drop(columns=delta_cols).isnull().any().any()
-
-    def test_optimizer_and_basis_set_are_not_collinear(self) -> None:
-        df = generate_synthetic_trajectories(n_runs=200, max_iter=30, seed=0)
-        pairs = df.drop_duplicates('experiment_id')[['optimizer', 'basis_set']]
-
-        assert len(pairs.drop_duplicates()) == 8
-
-    def test_max_iter_below_30_runs_30_steps(self) -> None:
-        df = generate_synthetic_trajectories(n_runs=5, max_iter=10, seed=0)
-
-        assert (df.groupby('experiment_id').size() == 30).all()
-
-    def test_fewer_runs_than_molecules_gives_one_run_each(self) -> None:
-        df = generate_synthetic_trajectories(n_runs=1, max_iter=30, seed=0)
-
-        assert df['molecule_name'].nunique() == df['experiment_id'].nunique() == 5
-
-    def test_empty_molecules_raises_value_error(self) -> None:
-        with pytest.raises(ValueError, match='molecules'):
-            generate_synthetic_trajectories(n_runs=10, molecules=[])
-
-    def test_reproducibility(self) -> None:
-        df1 = generate_synthetic_trajectories(n_runs=20, seed=99)
-        df2 = generate_synthetic_trajectories(n_runs=20, seed=99)
-        pd.testing.assert_frame_equal(df1, df2)
-
-    def test_different_seeds_differ(self) -> None:
-        df1 = generate_synthetic_trajectories(n_runs=20, seed=1)
-        df2 = generate_synthetic_trajectories(n_runs=20, seed=2)
-        assert not df1['energy'].equals(df2['energy'])
-
-    def test_custom_molecules(self) -> None:
-        mols = [
-            {'name': 'TestMol', 'num_qubits': 4, 'e_fci': -1.0, 'e_local': -0.7},
-        ]
-        df = generate_synthetic_trajectories(n_runs=4, molecules=mols, seed=0)
-        assert (df['molecule_name'] == 'TestMol').all()
-
-
-# ---------------------------------------------------------------------------
-# extract_features_at_fraction
-# ---------------------------------------------------------------------------
-
-
-class TestExtractFeaturesAtFraction:
-    def test_returns_one_row_per_experiment(self, small_traj: pd.DataFrame) -> None:
-        n_experiments = small_traj['experiment_id'].nunique()
-        df_feat = extract_features_at_fraction(small_traj, 0.5)
-        assert len(df_feat) == n_experiments
-
-    def test_required_feature_columns_present(self, small_traj: pd.DataFrame) -> None:
-        from quantum_pipeline.ml.energy.features import ALL_FEATURES
-
-        df_feat = extract_features_at_fraction(small_traj, 0.5)
-        for col in ALL_FEATURES:
-            assert col in df_feat.columns, f'Missing feature column: {col}'
-
-    def test_constant_fraction_is_not_a_feature(self, small_traj: pd.DataFrame) -> None:
-        # One model is fitted per fraction, so the fraction never varies in training.
-        from quantum_pipeline.ml.energy.features import ALL_FEATURES
-
-        assert 'trajectory_fraction' not in ALL_FEATURES
-        assert 'trajectory_fraction' not in extract_features_at_fraction(small_traj, 0.5)
-
-    def test_delta_features_are_signed_with_or_without_the_column(self) -> None:
-        # With the `energy_delta` column and without it, the same trajectory must give
-        # the same delta features. A falling energy gives a negative mean.
-        energies = [-1.0, -1.5, -1.4, -2.0, -2.1, -2.0]
-        base = pd.DataFrame(
-            {
-                'experiment_id': 'e1',
-                'iteration_step': range(FIRST_ITERATION, FIRST_ITERATION + len(energies)),
-                'energy': energies,
-            }
+    def test_later_steps_change_only_the_target(self):
+        """The columns of the table give the same features as the energies alone."""
+        energies = self.KNOWN['energy']
+        table = self.KNOWN.assign(
+            energy_delta=energies.diff(), cumulative_min_energy=energies.cummin()
         )
-        with_col = base.assign(energy_delta=[None, *np.diff(energies)])
 
-        a = extract_features_at_fraction(base, 1.0).iloc[0]
-        b = extract_features_at_fraction(with_col, 1.0).iloc[0]
-        assert a['energy_delta_mean'] == pytest.approx(b['energy_delta_mean'])
-        assert a['energy_delta_std'] == pytest.approx(b['energy_delta_std'])
-        assert a['energy_delta_mean'] < 0
+        early = extract_features_at_fraction(table, 0.5)
+        cut = extract_features_at_fraction(self.KNOWN.iloc[:4], 1.0)
 
-    def test_cumulative_min_never_exceeds_current(self, small_traj: pd.DataFrame) -> None:
-        df_feat = extract_features_at_fraction(small_traj, 0.5)
-        # cumulative min ≤ current energy (energies are negative; more negative = lower)
-        assert (df_feat['cumulative_min_energy'] <= df_feat['current_energy'] + 1e-8).all()
+        pd.testing.assert_frame_equal(early, cut)
 
-    def test_more_data_at_higher_fraction(self, small_traj: pd.DataFrame) -> None:
-        df_25 = extract_features_at_fraction(small_traj, 0.25)
-        df_75 = extract_features_at_fraction(small_traj, 0.75)
-        # Higher fraction → more steps observed
-        assert df_75['num_steps_observed'].mean() > df_25['num_steps_observed'].mean()
+    def test_row_order_changes_nothing(self, trajectories):
+        shuffled = trajectories.sample(frac=1, random_state=0)
 
-    def test_invalid_fraction_raises(self, small_traj: pd.DataFrame) -> None:
-        with pytest.raises(ValueError, match='completion_frac'):
-            extract_features_at_fraction(small_traj, 0.0)
-        with pytest.raises(ValueError, match='completion_frac'):
-            extract_features_at_fraction(small_traj, 1.5)
-
-    def test_missing_required_columns_raises(self) -> None:
-        df_bad = pd.DataFrame({'experiment_id': ['a'], 'energy': [-1.0]})
-        with pytest.raises(ValueError, match='missing required columns'):
-            extract_features_at_fraction(df_bad, 0.5)
-
-    def test_single_step_does_not_crash(self) -> None:
-        df = pd.DataFrame(
-            {
-                'experiment_id': ['exp1'],
-                'iteration_step': [FIRST_ITERATION],
-                'energy': [-1.0],
-                'molecule_name': ['H2'],
-                'num_qubits': [4],
-                'optimizer': ['COBYLA'],
-                'basis_set': ['sto3g'],
-                'ansatz_reps': [2],
-                'final_energy': [-1.1],
-            }
+        pd.testing.assert_frame_equal(
+            extract_features_at_fraction(shuffled, 0.5),
+            extract_features_at_fraction(trajectories, 0.5),
         )
-        df_feat = extract_features_at_fraction(df, 1.0)
-        assert len(df_feat) == 1
 
-    def test_no_nulls_in_numeric_features(self, small_traj: pd.DataFrame) -> None:
-        from quantum_pipeline.ml.energy.features import NUMERIC_FEATURES
+    def test_run_that_never_improves(self):
+        """Its first step is the best one, as in the Spark column of the same name."""
+        features = extract_features_at_fraction(_run([-1.0, -1.0, -0.8]), 1.0).iloc[0]
 
-        df_feat = extract_features_at_fraction(small_traj, 0.5)
-        assert not df_feat[NUMERIC_FEATURES].isnull().any().any()
+        assert features['steps_since_improvement'] == 2
+        assert features['energy_improvement_rate'] == 0
 
+    def test_one_step_without_any_other_column(self):
+        features = extract_features_at_fraction(_run([-1.0]), 1.0).iloc[0].to_dict()
 
-# ---------------------------------------------------------------------------
-# EnergyEstimator.fit_evaluate
-# ---------------------------------------------------------------------------
+        assert features == {
+            **dict.fromkeys(ALL_FEATURES, 0.0),
+            'experiment_id': 'run',
+            'molecule_name': 'UNKNOWN',
+            'cumulative_min_energy': -1.0,
+            'current_energy': -1.0,
+            'num_steps_observed': 1,
+            'ansatz_reps': 1,
+            'optimizer': 'UNKNOWN',
+            'basis_set': 'sto3g',
+            'final_energy': None,
+        }
+
+    def test_two_steps(self):
+        run = _run([-1.0, -1.5], energy_delta=[None, -0.5], cumulative_min_energy=[-1.0, -1.5])
+
+        features = extract_features_at_fraction(run, 1.0).iloc[0]
+
+        assert features['cumulative_min_energy'] == -1.5
+        assert features['energy_slope'] == pytest.approx(-0.5)
+        assert (features['energy_delta_mean'], features['energy_delta_std']) == (-0.5, 0)
+        assert features['energy_moving_std'] == 0.25
+
+    def test_window_of_a_longer_run_is_its_last_five_steps(self):
+        features = extract_features_at_fraction(self.KNOWN, 1.0).iloc[0]
+
+        assert features['energy_moving_std'] == pytest.approx(np.std(self.KNOWN['energy'][-5:]))
+
+    def test_smallest_fraction_is_one_step(self):
+        assert extract_features_at_fraction(self.KNOWN, 0.01)['num_steps_observed'].iloc[0] == 1
+
+    def test_target_falls_back_to_the_lowest_energy_so_far(self):
+        run = _run([-1.0, -1.2, -1.5, -9.0], minimum_energy=[-1.0, -1.2, -1.5, -9.0])
+
+        assert extract_features_at_fraction(run, 0.75)['final_energy'].iloc[0] == -1.5
+
+    @pytest.mark.parametrize('fraction', [0.0, -0.5, 1.5])
+    def test_fraction_outside_the_run_is_an_error(self, trajectories, fraction):
+        with pytest.raises(ValueError, match='completion_frac must be in'):
+            extract_features_at_fraction(trajectories, fraction)
+
+    def test_missing_column_is_an_error(self):
+        with pytest.raises(ValueError, match='iteration_step'):
+            extract_features_at_fraction(self.KNOWN.drop(columns='iteration_step'), 0.5)
 
 
 @pytest.mark.slow
-class TestEnergyEstimatorFitEvaluate:
-    def test_returns_results_object(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        _, results = estimator_results
-        assert isinstance(results, EnergyEstimatorResults)
+class TestFitEvaluate:
+    def test_every_run_is_scored_once_by_each_model(self, trajectories):
+        results = EnergyEstimator(completion_fracs=[0.5, 1], **SMALL).fit_evaluate(trajectories)
 
-    def test_produces_results_for_each_model_and_frac(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        _, results = estimator_results
-        model_frac_pairs = {(r.model_name, r.completion_frac) for r in results.results}
-        for frac in [0.25, 0.75]:
-            assert ('Ridge', frac) in model_frac_pairs
-            assert ('XGBoost', frac) in model_frac_pairs
-
-    def test_mae_is_positive(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        _, results = estimator_results
-        for r in results.results:
-            assert r.mae >= 0.0
-
-    def test_rmse_geq_mae(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        _, results = estimator_results
-        for r in results.results:
-            assert r.rmse >= r.mae - 1e-10
-
-    def test_per_molecule_metrics_present(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        _, results = estimator_results
-        for r in results.results:
-            assert len(r.per_molecule) > 0
-            for metrics in r.per_molecule.values():
-                assert 'mae' in metrics
-                assert 'rmse' in metrics
-                assert 'r2' in metrics
-
-    def test_higher_completion_frac_improves_mae(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        """More trajectory information should generally improve energy prediction."""
-        _, results = estimator_results
-        xgb_results = {
-            r.completion_frac: r.mae for r in results.results if r.model_name == 'XGBoost'
+        scored = [(r.model_name, r.completion_frac) for r in results.results]
+        assert sorted(scored) == [('Ridge', 0.5), ('Ridge', 1), ('XGBoost', 0.5), ('XGBoost', 1)]
+        assert set(results.fitted_models) == {
+            'ridge_0.5',
+            'ridge_1.0',
+            'xgboost_0.5',
+            'xgboost_1.0',
         }
-        # 75% should not be worse than 25% (allow small tolerance)
-        if 0.25 in xgb_results and 0.75 in xgb_results:
-            assert xgb_results[0.75] <= xgb_results[0.25] * 1.5, (
-                f'Expected MAE at 75% <= MAE at 25% * 1.5, '
-                f'got {xgb_results[0.75]:.4f} vs {xgb_results[0.25]:.4f}'
+        assert results.fitted_models['xgboost_0.5'].named_steps['model'].n_estimators == 30
+        for result in results.results:
+            assert set(result.per_molecule) == set(trajectories['molecule_name'])
+            assert (result.n_train, result.n_test) == (48, 60)
+            # 12 runs of each molecule, so the whole is the plain mean of its parts
+            parts = [scores['mae'] for scores in result.per_molecule.values()]
+            assert result.mae == pytest.approx(np.mean(parts))
+            assert result.rmse >= result.mae
+
+    def test_energy_that_follows_from_the_start_is_learned(self):
+        """The target is twice the current energy. Mixed-up runs would not fit that."""
+        rng = np.random.default_rng(0)
+        runs = []
+        for i, energy in enumerate(rng.uniform(-2, -1, 40)):
+            run = _run([energy] * 4, molecule_name=f'M{i % 4}', final_energy=2 * energy)
+            runs.append(run.assign(experiment_id=f'{i:02d}'))
+        frame = pd.concat(runs)
+        estimator = EnergyEstimator(completion_fracs=[0.5], ridge_alpha=1e-6, **SMALL)
+
+        results = estimator.fit_evaluate(frame)
+
+        assert results.best().model_name == 'Ridge'
+        assert results.best().mae < 1e-3
+        target = frame.groupby('experiment_id')['final_energy'].first()
+        predicted = estimator.predict(frame, 0.5, 'ridge')
+        assert predicted.to_dict() == pytest.approx(target.to_dict(), abs=1e-3)
+
+    @pytest.mark.parametrize(
+        ('change', 'reason'),
+        [
+            (lambda t: t.drop(columns='final_energy'), 'No target column'),
+            (lambda t: t[t['experiment_id'].str.endswith('0000')], 'Too few samples (5)'),
+            (lambda t: t[t['molecule_name'] == 'H2'], 'Need >=2 molecules'),
+        ],
+    )
+    def test_data_that_cannot_be_scored_is_skipped_with_a_reason(
+        self, trajectories, caplog, change, reason
+    ):
+        with caplog.at_level(logging.WARNING):
+            results = EnergyEstimator(completion_fracs=[0.5], **SMALL).fit_evaluate(
+                change(trajectories)
             )
 
-    def test_fitted_models_stored(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        _, results = estimator_results
-        assert 'ridge_0.5' in results.fitted_models
-        assert 'xgboost_0.5' in results.fitted_models
+        assert (results.results, results.fitted_models) == ([], {})
+        assert len(caplog.messages) == 1
+        assert reason in caplog.text
 
-    def test_both_models_produce_finite_mae(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        """Both Ridge and XGBoost should produce finite, non-NaN MAE values."""
-        _, results = estimator_results
-        for r in results.results:
-            assert np.isfinite(r.mae), f'{r.model_name} MAE is not finite: {r.mae}'
-            assert np.isfinite(r.rmse), f'{r.model_name} RMSE is not finite: {r.rmse}'
-            assert r.mae >= 0.0
+    def test_ten_runs_of_two_molecules_are_enough(self, trajectories):
+        number = trajectories['experiment_id'].str[-4:].astype(int)
+        runs = trajectories[trajectories['molecule_name'].isin(['H2', 'LiH']) & (number < 5)]
 
-    def test_single_molecule_skipped_gracefully(self) -> None:
-        df = generate_synthetic_trajectories(
-            n_runs=40,
-            max_iter=30,
-            seed=0,
-            molecules=[{'name': 'H2', 'num_qubits': 4, 'e_fci': -1.1, 'e_local': -0.8}],
-        )
-        est = EnergyEstimator(completion_fracs=[0.5])
-        # Should not raise — returns empty results
-        results = est.fit_evaluate(df)
-        assert isinstance(results, EnergyEstimatorResults)
+        results = EnergyEstimator(completion_fracs=[0.5], **SMALL).fit_evaluate(runs)
 
-    def test_summary_contains_model_names(
-        self,
-        estimator_results: tuple[EnergyEstimator, EnergyEstimatorResults],
-    ) -> None:
-        _, results = estimator_results
-        summary = results.summary()
-        assert 'Ridge' in summary
-        assert 'XGBoost' in summary
+        assert {r.n_test for r in results.results} == {10}
 
+    def test_fractions_are_a_copy_of_the_defaults(self):
+        estimator = EnergyEstimator()
+        estimator.completion_fracs.append(0.9)
 
-# ---------------------------------------------------------------------------
-# EnergyEstimator.predict
-# ---------------------------------------------------------------------------
+        assert COMPLETION_FRACS == EnergyEstimator().completion_fracs == [0.25, 0.5, 0.75]
+        assert EnergyEstimator(completion_fracs=[]).completion_fracs == []
 
 
 @pytest.mark.slow
-class TestEnergyEstimatorPredict:
-    def test_predict_returns_series(
-        self,
-        fitted_estimator: EnergyEstimator,
-        medium_traj: pd.DataFrame,
-    ) -> None:
-        preds = fitted_estimator.predict(medium_traj, completion_frac=0.5, model='xgboost')
-        assert isinstance(preds, pd.Series)
+class TestPredict:
+    @pytest.fixture(scope='class')
+    def fitted(self, trajectories):
+        estimator = EnergyEstimator(completion_fracs=[1], **SMALL)
+        estimator.fit_evaluate(trajectories)
+        return estimator
 
-    def test_predict_length_matches_experiments(
-        self,
-        fitted_estimator: EnergyEstimator,
-        medium_traj: pd.DataFrame,
-    ) -> None:
-        n_experiments = medium_traj['experiment_id'].nunique()
-        preds = fitted_estimator.predict(medium_traj, completion_frac=0.5, model='xgboost')
-        assert len(preds) == n_experiments
+    @pytest.mark.parametrize('model', ['ridge', 'XGBoost'])
+    def test_one_energy_per_run(self, fitted, trajectories, model):
+        predicted = fitted.predict(trajectories.drop(columns='final_energy'), 1.0, model)
 
-    def test_predict_before_fit_raises(self, medium_traj: pd.DataFrame) -> None:
-        est = EnergyEstimator(completion_fracs=[0.5])
-        with pytest.raises(ValueError, match='No fitted model'):
-            est.predict(medium_traj, completion_frac=0.5, model='xgboost')
+        assert predicted.name == 'predicted_energy'
+        assert predicted.index.tolist() == sorted(trajectories['experiment_id'].unique())
+        # the molecules lie up to 100 Ha apart, a run and its prediction do not
+        target = trajectories.groupby('experiment_id')['final_energy'].first()
+        assert (predicted - target).abs().max() < 10
 
-    def test_predict_unavailable_frac_raises(
-        self,
-        fitted_estimator: EnergyEstimator,
-        medium_traj: pd.DataFrame,
-    ) -> None:
-        # fitted_estimator has fracs=[0.25, 0.5, 0.75]; frac=0.9 is not available
-        with pytest.raises(ValueError, match='No fitted model'):
-            fitted_estimator.predict(medium_traj, completion_frac=0.9, model='xgboost')
-
-    def test_predict_accepts_int_for_a_float_fraction(self, medium_traj: pd.DataFrame) -> None:
-        est = EnergyEstimator(completion_fracs=[1.0])
-        est.fit_evaluate(medium_traj)
-        preds = est.predict(medium_traj, completion_frac=1, model='ridge')
-        assert len(preds) == medium_traj['experiment_id'].nunique()
-
-    def test_predict_int_fraction_at_fit_matches_float_at_predict(
-        self, medium_traj: pd.DataFrame
-    ) -> None:
-        est = EnergyEstimator(completion_fracs=[1])
-        est.fit_evaluate(medium_traj)
-        assert len(est.predict(medium_traj, completion_frac=1.0, model='ridge')) > 0
-
-    def test_predict_on_zero_rows_raises_clear_error(
-        self,
-        fitted_estimator: EnergyEstimator,
-        medium_traj: pd.DataFrame,
-    ) -> None:
-        empty = medium_traj.iloc[:0]
+    def test_what_is_missing_is_named(self, fitted, trajectories):
+        with pytest.raises(ValueError, match=r'at fraction 0\.9.*xgboost_1\.0'):
+            fitted.predict(trajectories, completion_frac=0.9)
         with pytest.raises(ValueError, match='no runs'):
-            fitted_estimator.predict(empty, completion_frac=0.5, model='ridge')
+            fitted.predict(trajectories.iloc[:0], completion_frac=1)
+        with pytest.raises(ValueError, match='Call fit_evaluate first'):
+            EnergyEstimator().predict(trajectories)
 
-    def test_predict_names_missing_model_columns(self, medium_traj: pd.DataFrame) -> None:
-        # A model saved under an older feature list expects a column the builder no
-        # longer emits; the error must name it and the fraction.
+    def test_model_saved_with_an_older_feature_list(self, trajectories):
         class Stale:
             feature_names_in_ = np.array(['retired_feature'])
 
-        est = EnergyEstimator(completion_fracs=[0.5])
-        est.results.fitted_models['ridge_0.5'] = Stale()  # type: ignore[assignment]
+        estimator = EnergyEstimator()
+        estimator.results.fitted_models['ridge_0.5'] = Stale()
+
         with pytest.raises(ValueError, match=r'fraction 0\.5.*retired_feature'):
-            est.predict(medium_traj, completion_frac=0.5, model='ridge')
-
-    def test_predict_ridge_and_xgboost(
-        self,
-        fitted_estimator: EnergyEstimator,
-        medium_traj: pd.DataFrame,
-    ) -> None:
-        preds_ridge = fitted_estimator.predict(medium_traj, completion_frac=0.5, model='ridge')
-        preds_xgb = fitted_estimator.predict(medium_traj, completion_frac=0.5, model='xgboost')
-        assert len(preds_ridge) == len(preds_xgb)
-        # Predictions should differ between models
-        assert not preds_ridge.equals(preds_xgb)
+            estimator.predict(trajectories, 0.5, 'ridge')
 
 
-# ---------------------------------------------------------------------------
-# EvaluationResult helpers
-# ---------------------------------------------------------------------------
+class TestTracking:
+    SCORES = {'Ridge': {'mae': 1.0, 'r2': 0.5}, 'XGBoost': {'mae': 0.1, 'r2': 0.9}}  # noqa: RUF012
 
+    def test_a_fraction_is_logged_as_one_run(self, monkeypatch):
+        """0.29 * 100 is 28.999..., which must not become 28."""
+        names, metrics = [], {}
 
-class TestEvaluationResult:
-    def test_str_contains_model_name(self) -> None:
-        r = EvaluationResult('XGBoost', 0.5, mae=0.01, rmse=0.02, r2=0.99)
-        assert 'XGBoost' in str(r)
-        assert '50%' in str(r)
-
-    def test_best_returns_lowest_mae(self) -> None:
-        results = EnergyEstimatorResults()
-        results.results = [
-            EvaluationResult('Ridge', 0.5, mae=0.10, rmse=0.15, r2=0.80),
-            EvaluationResult('XGBoost', 0.5, mae=0.05, rmse=0.08, r2=0.95),
-        ]
-        best = results.best('mae')
-        assert best is not None
-        assert best.model_name == 'XGBoost'
-
-    def test_best_on_empty_returns_none(self) -> None:
-        results = EnergyEstimatorResults()
-        assert results.best() is None
-
-
-# ---------------------------------------------------------------------------
-# MLflow logging
-# ---------------------------------------------------------------------------
-
-
-class TestTrackFraction:
-    def test_metric_keys_come_from_the_registry(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Metric names are consumed by existing MLflow runs, so they must not drift."""
-        logged: dict[str, float] = {}
-
-        class FakeTracker:
-            def run(self, *args: object, **kwargs: object) -> nullcontext[None]:
+        class Tracker:
+            def run(self, experiment, run_name, params):
+                names.append((experiment, run_name))
                 return nullcontext()
 
-            def log_metrics(self, metrics: dict[str, float]) -> None:
-                logged.update(metrics)
+            log_metrics = staticmethod(metrics.update)
 
-        monkeypatch.setattr('quantum_pipeline.ml.tracking.tracker', FakeTracker())
+        monkeypatch.setattr('quantum_pipeline.ml.tracking.tracker', Tracker())
+        EnergyEstimator(use_mlflow=True)._track_fraction(0.29, self.SCORES)
 
-        est = EnergyEstimator(use_mlflow=True)
-        est._track_fraction(
-            0.5,
-            {
-                'Ridge': {'mae': 1.0, 'rmse': 2.0, 'r2': 0.5},
-                'XGBoost': {'mae': 0.1, 'rmse': 0.2, 'r2': 0.9},
-            },
+        assert names == [('energy_estimator', 'frac_29pct')]
+        assert metrics == {
+            'ridge_mae': 1.0,
+            'ridge_r2': 0.5,
+            'xgboost_mae': 0.1,
+            'xgboost_r2': 0.9,
+        }
+
+    @pytest.mark.slow
+    def test_only_a_tracked_run_is_logged(self, trajectories, monkeypatch):
+        tracked = []
+        monkeypatch.setattr(
+            EnergyEstimator, '_track_fraction', lambda _self, fraction, _: tracked.append(fraction)
         )
 
-        # Prefixes come from the shared registry, so they match the fitted_models keys
-        # and the `model=` strings predict accepts.
-        assert set(logged) == {
-            'ridge_mae',
-            'ridge_rmse',
-            'ridge_r2',
-            'xgboost_mae',
-            'xgboost_rmse',
-            'xgboost_r2',
-        }
-        assert logged['xgboost_mae'] == 0.1
-        assert logged['ridge_r2'] == 0.5
+        for use_mlflow in (False, True):
+            EnergyEstimator(completion_fracs=[0.5], use_mlflow=use_mlflow, **SMALL).fit_evaluate(
+                trajectories
+            )
 
-    def test_run_name_rounds_the_percentage(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # 0.29 * 100 is 28.999..., which int() would label frac_28pct.
-        names: list[str] = []
+        assert tracked == [0.5]
 
-        class FakeTracker:
-            def run(self, *args: object, **kwargs: object) -> nullcontext[None]:
-                names.append(str(kwargs['run_name']))
-                return nullcontext()
+    def test_a_dead_server_does_not_stop_the_training(self, monkeypatch, caplog):
+        monkeypatch.setattr('quantum_pipeline.ml.tracking.tracker', None)
 
-            def log_metrics(self, metrics: dict[str, float]) -> None:
-                pass
+        EnergyEstimator(use_mlflow=True)._track_fraction(0.5, self.SCORES)
 
-        monkeypatch.setattr('quantum_pipeline.ml.tracking.tracker', FakeTracker())
-        EnergyEstimator(use_mlflow=True)._track_fraction(0.29, {})
-        assert names == ['frac_29pct']
+        assert 'continuing without tracking' in caplog.text
+
+
+class TestResults:
+    RESULTS = EnergyEstimatorResults(
+        [
+            EvaluationResult('XGBoost', 0.5, mae=0.05, rmse=0.08, r2=0.8, n_train=48, n_test=60),
+            EvaluationResult('Ridge', 0.29, mae=0.10, rmse=0.15, r2=0.9, n_train=48, n_test=60),
+        ]
+    )
+
+    def test_best_knows_which_way_is_better(self):
+        assert self.RESULTS.best().model_name == 'XGBoost'
+        assert self.RESULTS.best('r2').model_name == 'Ridge'
+        assert EnergyEstimatorResults().best() is None
+
+    def test_summary_has_a_line_per_result_in_order(self):
+        assert self.RESULTS.summary().splitlines()[2:] == [
+            'Ridge @ 29%: MAE=0.1000 Ha  RMSE=0.1500 Ha  R²=0.9000 (n_train~48/fold, n_test=60)',
+            'XGBoost @ 50%: MAE=0.0500 Ha  RMSE=0.0800 Ha  R²=0.8000 (n_train~48/fold, n_test=60)',
+        ]

@@ -34,6 +34,14 @@ def _run(**overrides):
     return mock_runner.call_args.kwargs
 
 
+def test_geometry_scale_forwarded_to_runner():
+    assert _run(geometry_scale=1.25)['geometry_scale'] == 1.25
+
+
+def test_geometry_scale_absent_from_config_defaults_to_one():
+    assert _run()['geometry_scale'] == 1.0
+
+
 def test_freeze_core_forwarded_to_runner():
     assert _run(freeze_core=True)['freeze_core'] is True
 
@@ -43,17 +51,13 @@ def test_freeze_core_absent_from_config_defaults_false():
     assert _run()['freeze_core'] is False
 
 
-def test_convergence_clears_explicit_max_steps():
+@pytest.mark.parametrize('max_steps', [None, 500])
+def test_convergence_passes_no_step_limit(max_steps, caplog):
     """VQESolver rejects both limits at once, so an explicit cap must be dropped, not passed."""
-    call = _run(convergence=True, max_steps=500)
+    call = _run(convergence=True, max_steps=max_steps, threshold=1e-4)
+    assert ('--max-steps 500 ignored' in caplog.text) is (max_steps is not None)
     assert call['max_steps'] is None
-    assert call['convergence_threshold'] == 1e-6
-
-
-def test_convergence_without_max_steps_passes_none():
-    call = _run(convergence=True)
-    assert call['max_steps'] is None
-    assert call['convergence_threshold'] == 1e-6
+    assert call['convergence_threshold'] == 1e-4
 
 
 def test_without_convergence_max_steps_is_kept():
@@ -68,6 +72,7 @@ def test_unflagged_run_gets_both_defaults():
     assert call['max_steps'] == DEFAULTS['max_steps'] == 300
     assert call['max_evaluations'] == DEFAULTS['max_evaluations']
     assert 'max_iterations' not in call
+    assert call['no_analytic'] is False
 
 
 def test_max_iterations_alias_becomes_max_steps_with_a_warning():

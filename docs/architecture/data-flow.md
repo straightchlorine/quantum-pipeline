@@ -152,10 +152,10 @@ Spark transforms raw VQE results into **9 normalized feature tables**:
 
 | Table | Key Columns | Partition Columns |
 |---|---|---|
-| `molecules` | `experiment_id`, `molecule_id` | `processing_date` |
-| `ansatz_info` | `experiment_id`, `molecule_id` | `processing_date`, `basis_set` |
-| `performance_metrics` | `experiment_id`, `molecule_id`, `basis_set` | `processing_date`, `basis_set` |
-| `vqe_results` | `experiment_id`, `molecule_id`, `basis_set` | `processing_date`, `basis_set`, `backend` |
+| `molecules` | `experiment_id` | `processing_date` |
+| `ansatz_info` | `experiment_id` | `processing_date`, `basis_set` |
+| `performance_metrics` | `experiment_id` | `processing_date`, `basis_set` |
+| `vqe_results` | `experiment_id` | `processing_date`, `basis_set`, `backend` |
 | `initial_parameters` | `parameter_id` | `processing_date`, `basis_set` |
 | `optimal_parameters` | `parameter_id` | `processing_date`, `basis_set` |
 | `vqe_iterations` | `iteration_id` | `processing_date`, `basis_set`, `backend` |

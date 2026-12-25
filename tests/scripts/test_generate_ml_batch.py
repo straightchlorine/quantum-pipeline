@@ -1,73 +1,106 @@
-"""Tests for scripts/generate_ml_batch.py run-key construction.
+"""The batch script: every run it plans is one the pipeline accepts, and has its own key."""
 
-Regression for the HIGH finding: make_run_key omitted the basis set, so tiers
-that differ only by basis (Tier 1 sto3g vs Tier 2 6-31g vs Tier 4 cc-pvdz)
-collided on the same key. Once one tier marked a key 'done', the other was
-silently skipped while the batch reported 100% complete.
-"""
-
+import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent.parent.parent / 'scripts'))
+import pytest
 
-from generate_ml_batch import build_docker_command, make_run_key
+from quantum_pipeline.configs.parsing.argparser import QuantumPipelineArgParser
 
-_BASE = {
-    'lane': 'cpu',
-    'optimizer': 'L-BFGS-B',
-    'init_strategy': 'random',
-    'seed': 1,
-    'ansatz': 'EfficientSU2',
-    'molecule': 'H2',
-}
+REPO = Path(__file__).parents[2]
+sys.path.insert(0, str(REPO / 'scripts'))
 
-
-def test_run_key_includes_basis():
-    """Same run config across different basis sets must yield distinct keys."""
-    sto3g = make_run_key(basis='sto3g', **_BASE)
-    six31g = make_run_key(basis='6-31g', **_BASE)
-    ccpvdz = make_run_key(basis='cc-pvdz', **_BASE)
-    assert sto3g != six31g != ccpvdz
-    assert len({sto3g, six31g, ccpvdz}) == 3
-    assert 'sto3g' in sto3g and '6-31g' in six31g and 'cc-pvdz' in ccpvdz
+from generate_ml_batch import (  # noqa: E402
+    LANE_GPU,
+    LANE_MOLECULE_FILES,
+    LANE_SERVICES,
+    TIER_CONFIGS,
+    _phase_sorted_optimizers,
+    build_docker_command,
+    generate_run_matrix,
+)
 
 
-def test_run_key_is_deterministic():
-    """Identical arguments produce an identical key (idempotent resume relies on this)."""
-    assert make_run_key(basis='sto3g', **_BASE) == make_run_key(basis='sto3g', **_BASE)
+@pytest.fixture(scope='module')
+def runs():
+    return [
+        run
+        for config in TIER_CONFIGS.values()
+        for lane in generate_run_matrix(config, LANE_MOLECULE_FILES).values()
+        for run in lane
+    ]
 
 
-def test_run_key_distinguishes_every_dimension():
-    """Changing any single dimension changes the key (no accidental collisions)."""
-    base = make_run_key(basis='sto3g', **_BASE)
-    variants = {
-        make_run_key(basis='sto3g', **{**_BASE, 'lane': 'gpu1'}),
-        make_run_key(basis='sto3g', **{**_BASE, 'optimizer': 'COBYLA'}),
-        make_run_key(basis='sto3g', **{**_BASE, 'init_strategy': 'hf'}),
-        make_run_key(basis='sto3g', **{**_BASE, 'seed': 2}),
-        make_run_key(basis='sto3g', **{**_BASE, 'ansatz': 'RealAmplitudes'}),
-        make_run_key(basis='sto3g', **{**_BASE, 'molecule': 'LiH'}),
-        make_run_key(basis='6-31g', **_BASE),
+def test_no_two_runs_share_a_key(runs):
+    """A run whose key is already done is skipped, and the batch still reports 100 %."""
+    keys = [run['key'] for run in runs]
+
+    assert len(keys) > 1000
+    assert len(set(keys)) == len(keys)
+
+
+def test_each_tier_runs_its_molecules_with_the_validated_optimizers_first():
+    for tier, config in TIER_CONFIGS.items():
+        lanes = generate_run_matrix(config, LANE_MOLECULE_FILES)
+
+        molecules = {run['molecule_name'] for lane in lanes.values() for run in lane}
+        assert len(molecules) == (8 if config['molecule_filter'] is None else len(molecules))
+        assert molecules == set(config['molecule_filter'] or molecules), tier
+        for lane in lanes.values():
+            order = list(dict.fromkeys(run['optimizer'] for run in lane))
+            assert set(order) == set(config['optimizers'])
+            assert order[:2] == ['L-BFGS-B', 'COBYLA']
+
+    assert _phase_sorted_optimizers(['Other', 'TNC', 'COBYLA']) == ['COBYLA', 'TNC', 'Other']
+
+
+def test_lane_without_a_molecule_file_is_left_out():
+    lanes = generate_run_matrix(TIER_CONFIGS[1], {**LANE_MOLECULE_FILES, 'gpu1': 'missing.json'})
+
+    assert lanes.keys() == {'gpu2', 'cpu'}
+
+
+def test_index_points_at_the_molecule(runs):
+    files = {name: json.loads((REPO / name).read_text()) for name in LANE_MOLECULE_FILES.values()}
+
+    for run in runs:
+        assert files[run['molecule_file']][run['molecule_index']]['name'] == run['molecule_name']
+
+
+def test_every_kind_of_run_is_a_valid_command(runs, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)  # the parser creates its folders here
+    kinds = {
+        (
+            run['lane'],
+            run['config']['basis'],
+            run['optimizer'],
+            run['init_strategy'],
+            run['ansatz'],
+        ): run
+        for run in runs
     }
-    assert base not in variants
-    assert len(variants) == 7  # all distinct
 
+    for (lane, basis, optimizer, init_strategy, ansatz), run in kinds.items():
+        service = LANE_SERVICES[lane]
+        command = build_docker_command(
+            service,
+            run['molecule_file'],
+            optimizer,
+            init_strategy,
+            run['seed'],
+            ansatz,
+            run['config'],
+            LANE_GPU[lane],
+            molecule_index=run['molecule_index'],
+        )
+        monkeypatch.setattr('sys.argv', command[command.index(service) :])
 
-_CONFIG = {'basis': 'sto3g', 'simulation_method': 'statevector'}
+        config = QuantumPipelineArgParser().get_config()
 
-
-def _command(optimizer):
-    return build_docker_command(
-        'quantum-pipeline-cpu', 'H2.json', optimizer, 'random', 1, 'EfficientSU2', _CONFIG, False
-    )
-
-
-def test_command_passes_exact_for_gradient_optimizer():
-    """Sampled shots with a gradient optimizer are rejected, so the batch must pass --exact."""
-    assert '--exact' in _command('L-BFGS-B')
-
-
-def test_command_passes_exact_for_every_optimizer():
-    """The batch builds exact trajectories for all optimizers, COBYLA included."""
-    assert '--exact' in _command('COBYLA')
+        assert (config['basis'], config['optimizer']) == (basis, optimizer)
+        assert (config['init_strategy'], config['ansatz_type']) == (init_strategy, ansatz)
+        assert (config['seed'], config['molecule_index']) == (run['seed'], run['molecule_index'])
+        assert (config['kafka'], config['convergence'], config['threshold']) == (True, True, 1e-6)
+        assert config['exact'] is True  # sampled energies do not work with gradients
+        assert config['backend_config'].gpu is LANE_GPU[lane]

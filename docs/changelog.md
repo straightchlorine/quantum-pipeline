@@ -10,6 +10,48 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## [3.2.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.2.0)
+
+Run the same molecule with longer or shorter bonds. The flag is off by default, and runs
+without it stay as they were.
+
+### New
+
+- `--geometry-scale` multiplies every distance between the atoms by one factor; see
+  [`--geometry-scale`](usage/configuration.md#-geometry-scale).
+- `data/molecules.grid.json` holds 11 molecules at their equilibrium geometry, with the qubit count
+  each one needs under `--freeze-core`.
+- The Kafka record, the `vqe_results` table and both ML tables have a new `geometry_scale`. It is
+  empty in older rows, which all ran at 1.0.
+- The VQE metrics in Prometheus have a new `geometry_scale` label, and the dashboard shows it in the
+  line names. The HF-Deviation alert only looks at runs at 1.0, because a stretched molecule scores
+  lower even when the result is right.
+
+### Fixed
+
+- A molecule whose Hartree-Fock step does not converge now fails with an error. Before, the run went
+  on from a wrong start without saying so.
+- The Python consumer can read Kafka messages from older versions again. It failed on them as soon as
+  a release had added a field.
+- The Python consumer gives the ansatz its parameters in the right order. With more than ten of them,
+  `optimal_parameters` went to the wrong gates and gave another energy. The messages were right, so
+  old ones can be read again. See [Loading the ansatz](architecture/serialization.md#loading-the-ansatz)
+  if you load the circuit yourself.
+- The same experiment run from another molecule file no longer adds a second row to `vqe_results`,
+  which stopped the ML job.
+- `--ssl-cafile`, `--ssl-certfile` and `--ssl-keyfile` are read from the path you give, not from inside
+  `--ssl-dir`.
+- A configuration file without `ssl_check_hostname` keeps the host name check on.
+- A configuration loaded with `--load` switches performance monitoring on if it was on in the saved
+  run.
+- The debug log of `--load` no longer shows the Kafka password.
+- The PDF report starts a new page for a table that does not fit, wraps long values, and shows the
+  right picture when two molecules have the same atoms. Pictures are centred on the page; the
+  convergence plot ran over the left edge.
+- `EnergyEstimator` counts `steps_since_improvement` as the Spark table does, and
+  `completion_fracs=[]` no longer means the default fractions.
+
+---
 ## [3.1.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.1.0)
 
 Simulate a molecule without its core electrons, on fewer qubits. The flag is off by default, and

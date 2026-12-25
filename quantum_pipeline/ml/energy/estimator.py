@@ -101,7 +101,9 @@ class EnergyEstimator:
         use_mlflow: bool = False,
         experiment_name: str = 'energy_estimator',
     ) -> None:
-        self.completion_fracs = completion_fracs or COMPLETION_FRACS
+        self.completion_fracs = list(
+            COMPLETION_FRACS if completion_fracs is None else completion_fracs
+        )
         self.ridge_alpha = ridge_alpha
         self.xgb_params = xgb_params or {}
         self.use_mlflow = use_mlflow

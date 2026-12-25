@@ -123,8 +123,9 @@ def extract_features_at_fraction(
         window = min(5, n_steps)
         energy_moving_std = float(np.std(energies[-window:])) if window > 1 else 0.0
 
-        # How many steps have passed since th elast new lowest energy was found.
-        running_min = energies[0]
+        # How many steps have passed since the last new lowest energy was found.
+        # The first step is one, as in the Spark column of the same name.
+        running_min = np.inf
         steps_since_imp = 0
         for val in energies:
             if val < running_min - 1e-8:

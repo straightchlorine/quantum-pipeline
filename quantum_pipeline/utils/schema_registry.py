@@ -20,6 +20,7 @@ class SchemaRegistry:
         self.logger = get_logger(self.__class__.__name__)
         self.url = SCHEMA_REGISTRY_URL
         self.cache: dict[str, SchemaRecord] = {}
+        self._by_id: dict[int, str] = {}
 
     def serialize_schema(self, schema: dict[str, Any] | str) -> avro.schema.Schema:
         """Parse a schema (dict or JSON string) into an Avro schema object."""
@@ -102,6 +103,19 @@ class SchemaRegistry:
             self.logger.warning(f'Failed to fetch "{schema_name}" from registry: {e}')
 
         return None
+
+    def fetch_schema_by_id(self, schema_id: int) -> str:
+        """Return the schema a message was written with, by the id in its header.
+
+        Raises:
+            requests.RequestException: If the registry is unreachable or has no such id.
+        """
+        if schema_id not in self._by_id:
+            response = requests.get(f'{self.url}/schemas/ids/{schema_id}', timeout=5)
+            response.raise_for_status()
+            self._by_id[schema_id] = response.json()['schema']
+
+        return self._by_id[schema_id]
 
     def register_schema(self, schema_name: str, schema_dict: dict[str, Any]) -> None:
         """Validate, cache, and publish the given schema to the Schema Registry.

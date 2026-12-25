@@ -109,6 +109,7 @@ graph LR
 | `molecule_id` | int | Index of molecule in input file |
 | `performance_start` | string (nullable) | System metrics snapshot at start |
 | `performance_end` | string (nullable) | System metrics snapshot at end |
+| `geometry_scale` | double | The `--geometry-scale` of the run; `molecule` holds the scaled coordinates |
 
 ### VQEResult
 
@@ -140,7 +141,7 @@ row, and the stop details. See
 | `num_parameters` | int | Number of ansatz parameters |
 | `initial_parameters` | array of double | Starting parameter values |
 | `optimizer` | string | Optimizer name (e.g., `L-BFGS-B`) |
-| `ansatz` | string | QASM3 representation of ansatz circuit |
+| `ansatz` | string | QASM3 representation of ansatz circuit; see [Loading the ansatz](#loading-the-ansatz) |
 | `noise_backend` | string | Noise model backend name; the sentinel string `undef` when no noise model is used |
 | `default_shots` | int (nullable) | Number of measurement shots; NULL when the exact estimator is used |
 | `ansatz_reps` | int | Ansatz repetition count |
@@ -182,7 +183,7 @@ The pipeline does not change the registry's default compatibility mode
 header, so consumers always know which version to use for decoding.
 
 When a field is added to a dataclass, the corresponding interface's schema
-property is updated with a nullable default. This keeps older and newer messages
+property gets it with a default value. This keeps older and newer messages
 decodable by the same consumer.
 
 !!! info "Kafka Connect"
@@ -245,6 +246,17 @@ handles conversion in both directions:
   splits each coefficient into `real` and `imaginary` fields.
   [`_deserialize_hamiltonian()`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/stream/serialization/interfaces/vqe.py)
   reconstructs `complex` values from these fields.
+
+### Loading the ansatz
+
+QASM has no numbered parameters, so `θ[10]` is stored as `_θ_10_`. Qiskit sorts these names as
+text when it loads the circuit, and `_θ_10_` comes before `_θ_2_`. With more than ten parameters,
+values given as a list then go to the wrong gates.
+
+The Python consumer corrects this. If you load the `ansatz` text yourself, for example from the
+`ansatz_info` table, add leading zeros to the numbers first, as
+[`_load_ansatz()`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/stream/serialization/interfaces/vqe.py)
+does.
 
 ## References
 

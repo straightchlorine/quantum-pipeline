@@ -1,5 +1,6 @@
 import io
 import json
+import re
 from abc import ABC, abstractmethod
 from copy import deepcopy
 from typing import Any, Generic, TypeVar, cast
@@ -8,6 +9,7 @@ import avro.schema
 import numpy as np
 from avro.io import BinaryDecoder, BinaryEncoder, DatumReader, DatumWriter
 from numpy import float32, float64, int32, int64, ndarray
+from qiskit.circuit import QuantumCircuit
 from qiskit.qasm3 import dumps, loads
 from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from qiskit_nature.units import DistanceUnit
@@ -106,15 +108,21 @@ class AvroInterfaceBase(ABC, Generic[T]):
         if magic_byte != bytes([0]):
             raise ValueError(f'Invalid magic byte: {magic_byte!r}. Expected: {bytes([0])!r}')
 
-        # read the schema id
-        bytes_reader.read(4)
+        writer_id = int.from_bytes(bytes_reader.read(4), byteorder='big')
 
-        # parse the schema and deserialize the object
         schema = self.schema
-        parsed_schema = avro.schema.parse(
+        reader_schema = avro.schema.parse(
             json.dumps(schema) if isinstance(schema, dict) else schema
         )
-        reader = DatumReader(parsed_schema)
+
+        # A message from another version has other fields. It decodes only with the schema it was
+        # written with; Avro then fills in the defaults of the fields it lacks.
+        writer_schema = reader_schema
+        cached = self.registry.cache.get(self.SCHEMA_NAME)
+        if cached is None or cached.id != writer_id:
+            writer_schema = avro.schema.parse(self.registry.fetch_schema_by_id(writer_id))
+
+        reader = DatumReader(writer_schema, reader_schema)
         decoder = BinaryDecoder(bytes_reader)
         return self.deserialize(cast('dict[str, Any]', reader.read(decoder)))
 
@@ -254,6 +262,15 @@ class VQEInitialDataInterface(AvroInterfaceBase[VQEInitialData]):
             dtype=object,  # otherwise numpy coerces the (label, complex) tuples to strings
         )
 
+    def _load_ansatz(self, qasm: str) -> QuantumCircuit:
+        """Load the circuit so that its parameters keep their order.
+
+        QASM turns θ[10] into _θ_10_, which sorts before _θ_2_. The circuit and the importer
+        (qiskit_qasm3_import 0.6, for a gate's arguments) both go by the sorted names, so
+        `optimal_parameters` would reach the wrong gates. With leading zeros the order holds.
+        """
+        return loads(re.sub(r'(?<=_θ_)\d+(?=_)', lambda index: index[0].zfill(6), qasm))
+
     def serialize(self, obj: VQEInitialData) -> dict[str, Any]:
         return {
             'backend': obj.backend,
@@ -280,7 +297,7 @@ class VQEInitialDataInterface(AvroInterfaceBase[VQEInitialData]):
             num_parameters=data['num_parameters'],
             initial_parameters=self._convert_to_numpy(data['initial_parameters']),
             optimizer=data['optimizer'],
-            ansatz=loads(data['ansatz']),
+            ansatz=self._load_ansatz(data['ansatz']),
             ansatz_reps=data['ansatz_reps'],
             noise_backend=data['noise_backend'],
             default_shots=data['default_shots'],
@@ -459,6 +476,8 @@ class VQEDecoratedResultInterface(AvroInterfaceBase[VQEDecoratedResult]):
                 {'name': 'molecule_id', 'type': 'int'},
                 {'name': 'performance_start', 'type': ['null', 'string'], 'default': None},
                 {'name': 'performance_end', 'type': ['null', 'string'], 'default': None},
+                # records from before 3.2.0 have no such field; every one of them ran unscaled
+                {'name': 'geometry_scale', 'type': 'double', 'default': 1.0},
             ],
         }
         self.registry.register_schema(self.SCHEMA_NAME, deepcopy(schema))
@@ -478,6 +497,7 @@ class VQEDecoratedResultInterface(AvroInterfaceBase[VQEDecoratedResult]):
             if obj.performance_start
             else None,
             'performance_end': json.dumps(obj.performance_end) if obj.performance_end else None,
+            'geometry_scale': float(obj.geometry_scale),
         }
 
     def deserialize(self, data: dict[str, Any]) -> VQEDecoratedResult:
@@ -506,6 +526,7 @@ class VQEDecoratedResultInterface(AvroInterfaceBase[VQEDecoratedResult]):
             vqe_time=float64(data['vqe_time']),
             total_time=float64(data['total_time']),
             molecule_id=int(data['molecule_id']),
+            geometry_scale=float(data.get('geometry_scale', 1.0)),
             performance_start=performance_start,
             performance_end=performance_end,
         )

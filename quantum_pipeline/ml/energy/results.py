@@ -18,14 +18,14 @@ class EvaluationResult:
     rmse: float
     r2: float
     per_molecule: dict[str, dict[str, float]] = field(default_factory=dict)
-    """Mean training-set size across LOMO folds."""
+    # mean training-set size across LOMO folds
     n_train: int = 0
-    """Total number of out-of-fold predictions across all held-out molecules."""
+    # total number of out-of-fold predictions across all held-out molecules
     n_test: int = 0
 
     def __str__(self) -> str:
         return (
-            f'{self.model_name} @ {int(self.completion_frac * 100)}%: '
+            f'{self.model_name} @ {round(self.completion_frac * 100)}%: '
             f'MAE={self.mae:.4f} Ha  RMSE={self.rmse:.4f} Ha  R²={self.r2:.4f} '
             f'(n_train~{self.n_train}/fold, n_test={self.n_test})'
         )
