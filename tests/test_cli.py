@@ -51,17 +51,12 @@ def test_freeze_core_absent_from_config_defaults_false():
     assert _run()['freeze_core'] is False
 
 
-def test_convergence_clears_explicit_max_steps():
+@pytest.mark.parametrize('max_steps', [None, 500])
+def test_convergence_passes_no_step_limit(max_steps):
     """VQESolver rejects both limits at once, so an explicit cap must be dropped, not passed."""
-    call = _run(convergence=True, max_steps=500)
+    call = _run(convergence=True, max_steps=max_steps, threshold=1e-4)
     assert call['max_steps'] is None
-    assert call['convergence_threshold'] == 1e-6
-
-
-def test_convergence_without_max_steps_passes_none():
-    call = _run(convergence=True)
-    assert call['max_steps'] is None
-    assert call['convergence_threshold'] == 1e-6
+    assert call['convergence_threshold'] == 1e-4
 
 
 def test_without_convergence_max_steps_is_kept():

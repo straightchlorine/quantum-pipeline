@@ -1,254 +1,174 @@
-"""Tests for Schema Registry utilities."""
+"""Tests for the Schema Registry client. Only the HTTP calls are replaced."""
 
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import Mock, patch
 
 import pytest
+import requests
 from avro.errors import SchemaParseException
 
-from quantum_pipeline.utils.schema_registry import SchemaRegistry
+from quantum_pipeline.utils.schema_registry import SchemaRecord, SchemaRegistry
+
+SCHEMA = {
+    'type': 'record',
+    'name': 'TestRecord',
+    'fields': [{'name': 'id', 'type': 'int'}, {'name': 'value', 'type': 'float'}],
+}
+SCHEMA_JSON = json.dumps(SCHEMA)
 
 
 @pytest.fixture
-def schema_registry():
-    """Create a SchemaRegistry instance for testing."""
-    return SchemaRegistry()
+def registry():
+    registry = SchemaRegistry()
+    registry.url = 'http://registry:8081'
+    return registry
 
 
 @pytest.fixture
-def sample_schema():
-    """Sample Avro schema for testing."""
-    return {
-        'type': 'record',
-        'name': 'TestRecord',
-        'fields': [
-            {'name': 'id', 'type': 'int'},
-            {'name': 'name', 'type': 'string'},
-            {'name': 'value', 'type': 'float'},
-        ],
-    }
+def get():
+    with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock:
+        yield mock
 
 
 @pytest.fixture
-def sample_schema_json(sample_schema):
-    """Sample schema as JSON string."""
-    return json.dumps(sample_schema)
+def post():
+    with patch('quantum_pipeline.utils.schema_registry.requests.post') as mock:
+        yield mock
 
 
-class TestSchemaRegistryInitialization:
-    """Test SchemaRegistry initialization."""
-
-    def test_registry_initialization(self, schema_registry):
-        """Test that SchemaRegistry initializes correctly."""
-        assert schema_registry is not None
-        assert schema_registry.cache == {}
-        assert schema_registry.url is not None
-
-    def test_logger_creation(self, schema_registry):
-        """Test that logger is created."""
-        assert schema_registry.logger is not None
+def _response(status=200, **body):
+    return Mock(status_code=status, json=Mock(return_value=body), text='reason')
 
 
 class TestSerializeSchema:
-    """Test parsing schemas into Avro schema objects."""
+    @pytest.mark.parametrize('schema', [SCHEMA, SCHEMA_JSON], ids=['dict', 'json'])
+    def test_dict_and_json_give_the_same_schema(self, registry, schema):
+        parsed = registry.serialize_schema(schema)
 
-    def test_serialize_dict_schema(self, schema_registry, sample_schema):
-        """Test parsing a dict schema."""
-        import avro.schema
+        assert parsed.name == 'TestRecord'
+        assert [field.name for field in parsed.fields] == ['id', 'value']
 
-        parsed = schema_registry.serialize_schema(sample_schema)
-        assert isinstance(parsed, avro.schema.Schema)
+    def test_other_types_are_refused(self, registry):
+        with pytest.raises(TypeError, match='int'):
+            registry.serialize_schema(123)
 
-    def test_serialize_json_string_schema(self, schema_registry, sample_schema_json):
-        """Test parsing a JSON string schema."""
-        import avro.schema
-
-        parsed = schema_registry.serialize_schema(sample_schema_json)
-        assert isinstance(parsed, avro.schema.Schema)
-
-    def test_serialize_invalid_type_raises_error(self, schema_registry):
-        """Test that an unsupported schema type raises TypeError."""
-        with pytest.raises(TypeError):
-            schema_registry.serialize_schema(123)  # type: ignore[arg-type]
-
-    def test_serialize_invalid_json_raises_error(self, schema_registry):
-        """Test that an invalid JSON string raises an error."""
+    def test_invalid_json_is_an_error(self, registry):
         with pytest.raises(SchemaParseException):
-            schema_registry.serialize_schema('not valid json {')
+            registry.serialize_schema('not valid json {')
 
 
-class TestUpstreamAvailability:
-    """Test schema registry upstream availability checking."""
+class TestIsUpstreamUp:
+    @pytest.mark.parametrize(('status', 'up'), [(200, True), (500, False)])
+    def test_asks_for_the_subjects(self, registry, get, status, up):
+        get.return_value = _response(status)
 
-    def test_upstream_available(self, schema_registry):
-        """Test when the registry is available."""
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            mock_response = MagicMock()
-            mock_response.status_code = 200
-            mock_get.return_value = mock_response
+        assert registry.is_upstream_up() is up
+        get.assert_called_once_with('http://registry:8081/subjects', timeout=5)
 
-            assert schema_registry.is_upstream_up() is True
+    @pytest.mark.parametrize('error', [requests.ConnectionError, requests.Timeout])
+    def test_unreachable_means_down(self, registry, get, error):
+        get.side_effect = error
 
-    def test_upstream_unavailable(self, schema_registry):
-        """Test when the registry is unavailable."""
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            mock_response = MagicMock()
-            mock_response.status_code = 500
-            mock_get.return_value = mock_response
-
-            assert schema_registry.is_upstream_up() is False
-
-    def test_upstream_connection_error(self, schema_registry):
-        """Test handling of connection errors."""
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            import requests
-
-            mock_get.side_effect = requests.RequestException('Connection refused')
-
-            assert schema_registry.is_upstream_up() is False
-
-    def test_upstream_timeout(self, schema_registry):
-        """Test handling of timeout."""
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            import requests
-
-            mock_get.side_effect = requests.Timeout('Request timeout')
-
-            assert schema_registry.is_upstream_up() is False
-
-    def test_upstream_check_uses_correct_url(self, schema_registry):
-        """Test that the availability check hits the /subjects endpoint."""
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            mock_response = MagicMock()
-            mock_response.status_code = 200
-            mock_get.return_value = mock_response
-
-            schema_registry.is_upstream_up()
-            mock_get.assert_called_once()
-            call_args = mock_get.call_args
-            assert '/subjects' in call_args[0][0]
+        assert registry.is_upstream_up() is False
 
 
 class TestGetSchema:
-    """Test fetching schemas through the cache/registry."""
+    def test_cached_schema_needs_no_request(self, registry, get):
+        registry.cache['test'] = SchemaRecord(id=1, schema=SCHEMA_JSON)
 
-    def test_get_schema_from_cache(self, schema_registry, sample_schema_json):
-        """Test that a cached schema is returned without hitting the registry."""
-        from quantum_pipeline.utils.schema_registry import SchemaRecord
+        assert registry.get_schema('test') == SCHEMA_JSON
+        get.assert_not_called()
 
-        schema_registry.cache['test-schema'] = SchemaRecord(id=1, schema=sample_schema_json)
+    def test_latest_version_is_fetched_and_cached(self, registry, get):
+        get.side_effect = [_response(), _response(id=7, schema=SCHEMA_JSON)]
 
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            result = schema_registry.get_schema('test-schema')
-            assert result == sample_schema_json
-            mock_get.assert_not_called()
+        assert registry.get_schema('test') == SCHEMA_JSON
+        assert get.call_args.args == ('http://registry:8081/subjects/test-value/versions/latest',)
+        assert registry.cache['test'] == SchemaRecord(id=7, schema=SCHEMA_JSON)
 
-    def test_get_schema_from_upstream(self, schema_registry, sample_schema, sample_schema_json):
-        """Test fetching an uncached schema from the registry."""
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            availability_response = MagicMock(status_code=200)
-            fetch_response = MagicMock(status_code=200)
-            fetch_response.json.return_value = {'id': 7, 'schema': sample_schema_json}
-            mock_get.side_effect = [availability_response, fetch_response]
+    def test_unreachable_registry_is_an_error(self, registry, get):
+        get.return_value = _response(500)
 
-            result = schema_registry.get_schema('test-schema')
-            assert json.loads(result) == sample_schema
-            assert schema_registry.cache['test-schema'].id == 7
+        with pytest.raises(ConnectionError):
+            registry.get_schema('test')
 
-    def test_fetch_schema_by_id_asks_the_registry_once(self, schema_registry, sample_schema_json):
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            mock_get.return_value.json.return_value = {'schema': sample_schema_json}
+    @pytest.mark.parametrize('second', [_response(404), requests.ConnectionError()])
+    def test_schema_that_cannot_be_fetched_is_an_error(self, registry, get, second):
+        get.side_effect = [_response(), second]
 
-            for _ in range(2):
-                assert schema_registry.fetch_schema_by_id(7) == sample_schema_json
+        with pytest.raises(KeyError, match='test'):
+            registry.get_schema('test')
 
-            mock_get.assert_called_once_with(f'{schema_registry.url}/schemas/ids/7', timeout=5)
+        assert registry.cache == {}
 
-    def test_get_schema_registry_down_raises(self, schema_registry):
-        """Test that an unreachable registry raises ConnectionError."""
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            mock_get.return_value = MagicMock(status_code=500)
 
-            with pytest.raises(ConnectionError):
-                schema_registry.get_schema('test-schema')
+class TestFetchSchemaById:
+    def test_registry_is_asked_once_per_id(self, registry, get):
+        get.return_value = _response(schema=SCHEMA_JSON)
 
-    def test_get_schema_not_found_raises(self, schema_registry):
-        """Test that a schema missing from cache and registry raises KeyError."""
-        with patch('quantum_pipeline.utils.schema_registry.requests.get') as mock_get:
-            availability_response = MagicMock(status_code=200)
-            fetch_response = MagicMock(status_code=404)
-            mock_get.side_effect = [availability_response, fetch_response]
+        for _ in range(2):
+            assert registry.fetch_schema_by_id(7) == SCHEMA_JSON
 
-            with pytest.raises(KeyError):
-                schema_registry.get_schema('missing-schema')
+        get.assert_called_once_with('http://registry:8081/schemas/ids/7', timeout=5)
+
+    def test_unknown_id_is_an_error_and_is_not_cached(self, registry, get):
+        get.return_value.raise_for_status.side_effect = requests.HTTPError('404')
+
+        for _ in range(2):
+            with pytest.raises(requests.HTTPError):
+                registry.fetch_schema_by_id(7)
+
+        assert get.call_count == 2
 
 
 class TestRegisterSchema:
-    """Test validating, caching and publishing schemas."""
+    def test_schema_is_cached_and_published_once(self, registry, get, post):
+        get.return_value = _response()
+        post.return_value = _response(id=42)
 
-    def test_register_schema_caches_it(self, schema_registry, sample_schema):
-        """Test that registering a schema caches it, keyed by name."""
-        with patch.object(schema_registry, 'publish_schema') as mock_publish:
-            schema_registry.register_schema('test-schema', sample_schema)
+        for _ in range(2):
+            registry.register_schema('test', SCHEMA)
 
-            assert 'test-schema' in schema_registry.cache
-            assert schema_registry.cache['test-schema'].id is None
-            mock_publish.assert_called_once_with('test-schema')
+        post.assert_called_once()
+        assert post.call_args.args == ('http://registry:8081/subjects/test-value/versions',)
+        assert post.call_args.kwargs['json'] == {'schema': SCHEMA_JSON}
+        assert registry.cache['test'] == SchemaRecord(id=42, schema=SCHEMA_JSON)
 
-    def test_register_invalid_schema_raises(self, schema_registry):
-        """Test that an invalid Avro schema raises ValueError."""
-        with pytest.raises(ValueError):
-            schema_registry.register_schema('bad-schema', {'type': 'not-a-real-type'})
+    def test_failed_publish_is_tried_again(self, registry, get, post):
+        """Without an id no message can be written, so the next message has to try again."""
+        get.return_value = _response()
+        post.side_effect = [_response(422), requests.ConnectionError(), _response(201, id=42)]
+
+        ids = []
+        for _ in range(3):
+            registry.register_schema('test', SCHEMA)
+            ids.append(registry.cache['test'].id)
+
+        assert ids == [None, None, 42]
+
+    def test_invalid_schema_is_refused(self, registry, post):
+        with pytest.raises(ValueError, match='Invalid Avro schema'):
+            registry.register_schema('test', {'type': 'not-a-real-type'})
+
+        assert registry.cache == {}
+        post.assert_not_called()
 
 
 class TestPublishSchema:
-    """Test publishing cached schemas to the registry."""
+    def test_unknown_name_is_not_published(self, registry, post):
+        assert registry.publish_schema('missing') is False
+        post.assert_not_called()
 
-    def test_publish_schema_not_cached_returns_false(self, schema_registry):
-        """Test that publishing an uncached schema fails cleanly."""
-        assert schema_registry.publish_schema('missing-schema') is False
+    def test_nothing_is_sent_while_the_registry_is_down(self, registry, get, post):
+        registry.cache['test'] = SchemaRecord(id=None, schema=SCHEMA_JSON)
+        get.return_value = _response(500)
 
-    def test_publish_schema_registry_down_returns_false(self, schema_registry, sample_schema):
-        """Test that publishing while the registry is down fails cleanly."""
-        from quantum_pipeline.utils.schema_registry import SchemaRecord
+        assert registry.publish_schema('test') is False
+        post.assert_not_called()
 
-        schema_registry.cache['test-schema'] = SchemaRecord(
-            id=None, schema=json.dumps(sample_schema)
-        )
+    def test_success_is_reported(self, registry, get, post):
+        registry.cache['test'] = SchemaRecord(id=None, schema=SCHEMA_JSON)
+        get.return_value = _response()
+        post.return_value = _response(201, id=1)
 
-        with patch.object(schema_registry, 'is_upstream_up', return_value=False):
-            assert schema_registry.publish_schema('test-schema') is False
-
-    def test_publish_schema_success(self, schema_registry, sample_schema):
-        """Test a successful publish sets the schema id from the response."""
-        from quantum_pipeline.utils.schema_registry import SchemaRecord
-
-        schema_registry.cache['test-schema'] = SchemaRecord(
-            id=None, schema=json.dumps(sample_schema)
-        )
-
-        with (
-            patch.object(schema_registry, 'is_upstream_up', return_value=True),
-            patch('quantum_pipeline.utils.schema_registry.requests.post') as mock_post,
-        ):
-            mock_post.return_value = MagicMock(status_code=200)
-            mock_post.return_value.json.return_value = {'id': 42}
-
-            assert schema_registry.publish_schema('test-schema') is True
-            assert schema_registry.cache['test-schema'].id == 42
-
-    def test_publish_schema_rejected_returns_false(self, schema_registry, sample_schema):
-        """Test that a non-2xx response from the registry fails cleanly."""
-        from quantum_pipeline.utils.schema_registry import SchemaRecord
-
-        schema_registry.cache['test-schema'] = SchemaRecord(
-            id=None, schema=json.dumps(sample_schema)
-        )
-
-        with (
-            patch.object(schema_registry, 'is_upstream_up', return_value=True),
-            patch('quantum_pipeline.utils.schema_registry.requests.post') as mock_post,
-        ):
-            mock_post.return_value = MagicMock(status_code=422, text='invalid schema')
-
-            assert schema_registry.publish_schema('test-schema') is False
+        assert registry.publish_schema('test') is True

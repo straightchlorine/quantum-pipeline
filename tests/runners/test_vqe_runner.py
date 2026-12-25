@@ -1,1297 +1,655 @@
-import contextlib
-import json
-from unittest.mock import ANY, MagicMock, Mock, patch
+"""VQERunner: settings, the Hamiltonian, the batch loop, metrics, Kafka delivery and the report.
 
+The chemistry runs for real on H2. For the batch loop only the compute step (`run_vqe`) is
+replaced. Frozen-core energies are in test_frozen_core_chemistry.py."""
+
+import json
+from unittest.mock import MagicMock, patch
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
-from kafka.errors import KafkaError
 from pyscf import lib
 from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
+from quantum_pipeline.configs import settings
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
-from quantum_pipeline.configs.module.producer import ProducerConfig
-from quantum_pipeline.configs.module.security import SecurityConfig
+from quantum_pipeline.mappers import JordanWignerMapper
+from quantum_pipeline.runners import vqe_runner
 from quantum_pipeline.runners.vqe_runner import VQERunner, VQERunOutput
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError
 from quantum_pipeline.stream.kafka_interface import KafkaProducerError
 from quantum_pipeline.structures.vqe_observation import (
     STOP_REASON_MAX_STEPS,
-    VQEDecoratedResult,
+    VQEProcess,
     VQEResult,
 )
 
+H2 = {'name': 'H2', 'symbols': ['H', 'H'], 'coords': [[0.0, 0.0, 0.0], [0.0, 0.0, 0.7414]]}
+WATER = {
+    'name': 'H2O',
+    'symbols': ['O', 'H', 'H'],
+    'coords': [[0.0, 0.0, 0.0], [0.0, 0.757, 0.586], [0.0, -0.757, 0.586]],
+}
 
-def _mock_result(iteration_list=None, optimal_parameters=None):
-    """The VQEResult stand-in every runner test feeds to the mocked solver."""
-    result = Mock()
-    result.minimum = -1.0
-    result.total_energy = -1.0
-    result.nuclear_repulsion_energy = None
-    result.core_energy = None
-    result.energy_offset = 0.0
-    result.iteration_list = [0.5, 0.0, -0.5, -1.0] if iteration_list is None else iteration_list
-    result.step_list = [0.5, 0.0, -0.5]
-    result.budget_hit = False
-    result.optimal_parameters = (
-        [0.1, 0.2, 0.3] if optimal_parameters is None else optimal_parameters
+
+@pytest.fixture
+def molecule_file(tmp_path):
+    def write(*molecules):
+        path = tmp_path / 'molecules.json'
+        path.write_text(json.dumps(molecules))
+        return str(path)
+
+    return write
+
+
+@pytest.fixture(autouse=True)
+def undelivered(tmp_path, monkeypatch):
+    """Results that cannot be sent are saved here instead of in gen/."""
+    monkeypatch.setattr(vqe_runner, 'UNDELIVERED_DIR', tmp_path / 'gen' / 'undelivered')
+    return tmp_path / 'gen' / 'undelivered'
+
+
+def _output(minimum=-1.85, nuclear=0.715, core=None, hf=-1.117):
+    """What run_vqe returns: three evaluations, two steps after the starting point."""
+    rows = [
+        VQEProcess(iteration=i, parameters=np.zeros(4), result=np.float64(e), std=np.float64(0))
+        for i, e in enumerate((-1.0, -1.5, minimum), start=1)
+    ]
+    result = VQEResult(
+        initial_data=MagicMock(),
+        iteration_list=rows,
+        minimum=np.float64(minimum),
+        optimal_parameters=np.zeros(4),
+        maxcv=None,
+        minimization_time=np.float64(4.0),
+        nuclear_repulsion_energy=None if nuclear is None else np.float64(nuclear),
+        core_energy=None if core is None else np.float64(core),
+        nfev=3,
+        nit=2,
+        stop_reason=STOP_REASON_MAX_STEPS,
+        step_list=rows,
+        budget_hit=True,
     )
-    result.initial_data = Mock()
-    result.initial_data.optimizer = 'COBYLA'
-    result.initial_data.ansatz_reps = 3
-    result.initial_data.hamiltonian = Mock()
-    result.initial_data.ansatz = Mock()
-    return result
-
-
-H2 = {'symbols': ['H', 'H'], 'coords': [[0.0, 0.0, 0.0], [0.0, 0.0, 0.7414]]}
-
-
-class TestVQERunner:
-    @pytest.fixture
-    def mock_dependencies(self):
-        """Create mock dependencies for consistent testing."""
-        with (
-            patch('quantum_pipeline.drivers.molecule_loader.load_molecule') as mock_load,
-            patch('quantum_pipeline.drivers.basis_sets.validate_basis_set') as mock_validate,
-            patch('quantum_pipeline.solvers.vqe_solver.VQESolver') as mock_solver,
-            patch('quantum_pipeline.report.report_generator.ReportGenerator') as mock_report,
-            patch('quantum_pipeline.stream.kafka_interface.VQEKafkaProducer') as mock_kafka,
-            patch(
-                'qiskit_nature.second_q.drivers.pyscfd.pyscfdriver.PySCFDriver.from_molecule'
-            ) as mock_driver,
-            patch('quantum_pipeline.utils.timer.Timer') as mock_timer,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            yield {
-                'load_molecule': mock_load,
-                'validate_basis_set': mock_validate,
-                'vqe_solver': mock_solver,
-                'report_generator': mock_report,
-                'kafka_producer': mock_kafka,
-                'mock_molecule': mock_molecule,
-                'mock_result': mock_result,
-                'mock_second_q_op': mock_second_q_op,
-                'mock_driver': mock_driver,
-                'mock_timer': mock_timer,
-            }
-
-    @pytest.fixture
-    def single_molecule_file(self, tmp_path):
-        """Create a temporary file with a single H2 molecule in XYZ format."""
-        file_path = tmp_path / 'h2_molecule.xyz'
-        with open(file_path, 'w') as f:
-            f.write('[\n')
-            f.write('{\n')
-            f.write('"symbols": ["H", "H"],')
-            f.write('"coords": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]],')
-            f.write('"multiplicity": 1,')
-            f.write('"charge": 0,')
-            f.write('"units": "angstrom",')
-            f.write('"masses": [1.008, 1.008]')
-            f.write('}\n')
-            f.write(']')
-        return file_path
-
-    @pytest.fixture
-    def multiple_molecules_file(self, tmp_path):
-        """Create a temporary file with multiple molecules in XYZ format."""
-        file_path = tmp_path / 'multiple_molecules.xyz'
-        with open(file_path, 'w') as f:
-            f.write('[\n')
-            f.write('{\n')
-            f.write('"symbols": ["H", "H"],')
-            f.write('"coords": [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]],')
-            f.write('"multiplicity": 1,')
-            f.write('"charge": 0,')
-            f.write('"units": "angstrom",')
-            f.write('"masses": [1.008, 1.008]')
-            f.write('},\n')
-            f.write('{\n')
-            f.write('"symbols": ["O", "H", "H"],')
-            f.write('"coords": [[0.0, 0.0, 0.0], [0.0, 0.757, 0.586], [0.0, -0.757, 0.586]],')
-            f.write('"multiplicity": 1,')
-            f.write('"charge": 0,')
-            f.write('"units": "angstrom",')
-            f.write('"masses": [15.999, 1.008, 1.008]')
-            f.write('}\n')
-            f.write(']')
-        return file_path
-
-    @pytest.fixture
-    def invalid_molecule_file(self, tmp_path):
-        """Create a temporary file with invalid molecule data."""
-        file_path = tmp_path / 'invalid_molecule.xyz'
-        with open(file_path, 'w') as f:
-            f.write('Invalid XYZ data\n')
-        return file_path
-
-    def test_initialization_with_minimal_params(self):
-        """Test VQERunner initialization with minimal parameters."""
-        runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
-        assert runner.filepath == '/path/to/molecules.xyz'
-        assert runner.basis_set == 'sto3g'
-        assert runner.max_steps == DEFAULTS['max_steps']  # Default value
-        assert runner.max_evaluations is None
-        assert runner.kafka is False
-        assert runner.report is False
-        assert runner.run_results == []
-        assert runner.backend_config is not None
-        assert runner.molecule_index is None
-
-    @pytest.mark.parametrize(
-        'overrides, message',
-        [
-            ({'optimizer': 'NOT-AN-OPTIMIZER'}, 'NOT-AN-OPTIMIZER'),
-            ({'max_steps': 10, 'convergence_threshold': 1e-6}, 'mutually exclusive'),
-        ],
+    return VQERunOutput(
+        result=result, hamiltonian_time=1.0, mapping_time=2.0, vqe_time=4.0, hf_reference_energy=hf
     )
-    def test_invalid_optimizer_config_fails_before_the_molecule_loop(self, overrides, message):
-        """A config error is raised by the constructor as InvalidSolverConfigError, so it exits
-        as a usage error instead of failing every molecule inside the loop."""
-        with (
-            patch.object(VQERunner, 'load_molecules') as mock_load,
-            pytest.raises(InvalidSolverConfigError, match=message),
-        ):
-            VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g', **overrides)
-        mock_load.assert_not_called()
 
-    def test_the_deprecated_alias_still_sets_the_step_budget(self):
-        """``max_iterations`` is the documented entry point's old name; it stays an alias."""
-        runner = VQERunner(filepath='/path/to/molecules.xyz', max_iterations=7)
 
-        assert runner.max_steps == 7
-        assert runner.max_iterations == 7
-
-    def test_alias_and_max_steps_together_are_rejected(self):
-        with pytest.raises(InvalidSolverConfigError, match='deprecated alias'):
-            VQERunner(filepath='/path/to/molecules.xyz', max_steps=5, max_iterations=7)
-
-    @pytest.mark.parametrize(
-        'scale', [0, 0.09, 10.01, None, float('nan'), float('inf'), True, '1.25']
-    )
-    def test_geometry_scale_outside_the_range_is_rejected(self, scale):
-        with pytest.raises(InvalidSolverConfigError, match='geometry_scale'):
-            VQERunner(filepath='/path/to/molecules.xyz', geometry_scale=scale)
-
-    @pytest.mark.parametrize('scale', [0.1, 10.0])
-    def test_geometry_scale_accepts_the_range_ends(self, scale):
-        assert VQERunner(filepath='/x.json', geometry_scale=scale).geometry_scale == scale
-
-    def test_convergence_mode_leaves_the_step_budget_unset(self):
-        """The default applies only outside convergence mode: the pair is mutually exclusive,
-        so applying it here would make convergence mode unusable from the API."""
-        runner = VQERunner(filepath='/path/to/molecules.xyz', convergence_threshold=1e-6)
-
-        assert runner.max_steps is None
-
-    def test_a_bare_runner_takes_the_project_step_default(self):
-        runner = VQERunner(filepath='/path/to/molecules.xyz')
-
-        assert runner.max_steps == DEFAULTS['max_steps']
-
-    @pytest.mark.parametrize(
-        'overrides, message',
-        [
-            ({'max_steps': 0}, 'at least 1'),
-            ({'max_steps': -5}, 'at least 1'),
-            ({'max_steps': 'abc'}, 'must be an int'),
-            ({'max_steps': 2.5}, 'must be an int'),
-            ({'max_steps': True}, 'must be an int'),
-            ({'max_evaluations': 0}, 'at least 1'),
-        ],
-    )
-    def test_budgets_from_a_config_file_or_the_api_are_validated(self, overrides, message):
-        """--load and the Python API skip the CLI's positive_int, so the runner checks here:
-        max_evaluations=0 used to reach the solver and crash its best-step lookup."""
-        with pytest.raises(InvalidSolverConfigError, match=message):
-            VQERunner(filepath='/path/to/molecules.xyz', **overrides)
-
-    def test_metrics_and_context_expose_steps_and_stop_state(self):
-        """Prometheus metrics carry steps, nfev, nit, budget_hit as numbers and stop_reason."""
-        runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
-        result = Mock(
-            total_energy=-1.0,
-            minimum=-1.0,
-            nuclear_repulsion_energy=None,
-            core_energy=None,
-            iteration_list=[0.5, 0.0, -1.0],
-            step_list=[0.5, 0.0, -1.0],
-            optimal_parameters=[0.1],
-            nfev=3,
-            nit=2,
-            budget_hit=True,
-            stop_reason=STOP_REASON_MAX_STEPS,
-        )
-        run = Mock(result=result, hamiltonian_time=0.1, mapping_time=0.1, vqe_time=0.1)
-        metrics = runner._build_metrics_data(0, 'H2', run, 0.3, {})
-        assert metrics['iterations_count'] == 3
-        assert metrics['steps_count'] == 2  # row 0 is x0, not a step
-        assert metrics['nfev'] == 3
-        assert metrics['nit'] == 2
-        assert metrics['budget_hit'] == 1
-        assert metrics['stop_reason'] == STOP_REASON_MAX_STEPS
+class TestSettings:
+    def test_step_default_applies_only_outside_convergence_mode(self):
+        """The two are exclusive, so applying it there would make convergence mode unusable."""
+        assert VQERunner('x.json').max_steps == DEFAULTS['max_steps']
+        assert VQERunner('x.json', convergence_threshold=1e-6).max_steps is None
 
     def test_budgets_are_keyword_only(self):
         """A positional third argument used to mean evaluations; it must fail, not mean steps."""
         with pytest.raises(TypeError):
-            VQERunner('/path/to/molecules.xyz', 'sto3g', 100)  # type: ignore[misc]
+            VQERunner('x.json', 'sto3g', 100)  # type: ignore[misc]
 
-    def test_report_metrics_carry_the_stop_state_and_the_minimum_evaluation(self):
-        runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
-        runner.report_gen = MagicMock()
-        vqe_result = Mock(
-            minimum=-1.0,
-            total_energy=-0.285,
-            energy_offset=0.715,
-            iteration_list=[0.5, -1.0],
-            step_list=[0.5, -1.0],
-            nfev=2,
-            nit=1,
-            stop_reason=STOP_REASON_MAX_STEPS,
-            optimizer_message='scipy words',
-            budget_hit=True,
-            minimum_evaluation=2,
-        )
-        vqe_result.initial_data = Mock(optimizer='COBYLA', ansatz_reps=1)
-        runner.run_results = [Mock(vqe_result=vqe_result, basis_set='sto3g', molecule=Mock())]
+    def test_the_deprecated_alias_still_sets_the_step_budget(self):
+        runner = VQERunner('x.json', max_iterations=7)
 
-        with patch('quantum_pipeline.runners.vqe_runner.AnsatzViewer'):
-            runner.generate_report()
+        assert (runner.max_steps, runner.max_iterations) == (7, 7)
 
-        metrics = runner.report_gen.add_metrics.call_args.args[0]
-        assert metrics['Stop reason'] == STOP_REASON_MAX_STEPS
-        assert metrics['Optimizer message'] == 'scipy words'
-        assert metrics['Minimum from evaluation'] == 2
-        assert metrics['nfev'] == 2
-        assert metrics['nit'] == 1
-        assert metrics['Minimum Energy (total)'] == '-0.285000 Ha'
-        assert metrics['Minimum Energy (electronic)'] == '-1.000000 Ha'
-        assert metrics['Energy offset (nuclear repulsion + frozen core)'] == '0.715000 Ha'
+    @pytest.mark.parametrize(
+        ('overrides', 'message'),
+        [
+            ({'max_steps': 5, 'max_iterations': 7}, 'deprecated alias'),
+            ({'max_steps': 10, 'convergence_threshold': 1e-6}, 'mutually exclusive'),
+            ({'optimizer': 'NOT-AN-OPTIMIZER'}, 'NOT-AN-OPTIMIZER'),
+            ({'max_steps': 0}, 'max_steps must be at least 1'),
+            ({'max_steps': 'abc'}, 'max_steps must be an int'),
+            ({'max_steps': 2.5}, 'max_steps must be an int'),
+            ({'max_steps': True}, 'max_steps must be an int'),
+            ({'max_evaluations': 0}, 'max_evaluations must be at least 1'),
+            *[
+                ({'geometry_scale': scale}, 'geometry_scale must be a number')
+                for scale in (0, 0.09, 10.01, None, float('nan'), float('inf'), True, '1.25')
+            ],
+        ],
+    )
+    def test_bad_settings_are_config_errors_before_any_molecule(self, overrides, message):
+        """--load and the Python API skip the CLI's checks. InvalidSolverConfigError ends as a
+        usage error; anything later would fail once per molecule."""
+        with pytest.raises(InvalidSolverConfigError, match=message):
+            VQERunner('x.json', **overrides)
 
-    def test_initialization_with_molecule_index(self):
-        """Test VQERunner initialization with molecule_index parameter."""
-        runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g', molecule_index=0)
-        assert runner.molecule_index == 0
+    @pytest.mark.parametrize('overrides', [{'max_steps': 1}, {'max_evaluations': 1}])
+    def test_a_budget_of_one_is_valid(self, overrides):
+        VQERunner('x.json', **overrides)
 
-    def test_molecule_index_none_by_default(self):
-        """Test molecule_index defaults to None (process all)."""
-        runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
-        assert runner.molecule_index is None
+    @pytest.mark.parametrize(('given', 'name'), [(0.1, '0.1'), (1, '1.0'), (10, '10.0')])
+    def test_scale_has_one_name_for_int_and_float(self, given, name):
+        """It becomes a metric label and a file name."""
+        assert str(VQERunner('x.json', geometry_scale=given).geometry_scale) == name
 
-    def test_initialization_with_custom_backend(self):
-        """Test VQERunner initialization with custom backend config."""
-        custom_backend = BackendConfig(
-            local=True,
-            optimization_level=2,
-            min_num_qubits=None,
-            filters=None,
-            gpu=None,
-            simulation_method=None,
-            gpu_opts=None,
-            noise=None,
-        )
+    @pytest.mark.parametrize(('level', 'used'), [(None, 3), (0, 0), (2, 2)])
+    def test_optimization_level_comes_from_the_backend_config(self, level, used):
+        backend = BackendConfig.default_backend_config()
+        backend.optimization_level = level
 
-        runner = VQERunner(
-            filepath='/path/to/molecules.xyz', basis_set='sto3g', backend_config=custom_backend
-        )
+        assert VQERunner('x.json', backend_config=backend).optimization_level == used
 
-        assert runner.backend_config == custom_backend
-        assert runner.backend_config.optimization_level == 2
 
-    def test_initialization_with_kafka_config(self):
-        """Test VQERunner initialization with Kafka config."""
-        security_config = SecurityConfig.get_default()
-        kafka_config = ProducerConfig(
-            servers='test-server:9092',
-            topic='test-topic',
-            security=security_config,
-            retries=5,
-            timeout=30,
-        )
+class TestHamiltonian:
+    MOLECULE = MoleculeInfo(symbols=H2['symbols'], coords=H2['coords'])
 
-        runner = VQERunner(
-            filepath='/path/to/molecules.xyz',
-            basis_set='sto3g',
-            kafka=True,
-            kafka_config=kafka_config,
-        )
+    def test_h2_has_the_known_ground_state(self):
+        operator, hf_data = VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
 
-        assert runner.kafka is True
-        assert runner.kafka_config == kafka_config
-        assert runner.kafka_config.servers == 'test-server:9092'
-        assert runner.kafka_config.topic == 'test-topic'
+        ground_state = np.linalg.eigvalsh(JordanWignerMapper().map(operator).to_matrix())[0]
+        assert ground_state + hf_data.nuclear_repulsion_energy == pytest.approx(-1.1372702)
+        assert hf_data.reference_energy == pytest.approx(-1.1166844)
+        assert (hf_data.num_particles, hf_data.num_spatial_orbitals) == ((1, 1), 2)
+        # None says "no core was frozen", 0.0 would say "there was no core to freeze"
+        assert hf_data.core_energy is None
 
-    def test_load_molecules(self, single_molecule_file):
-        """Test molecule loading functionality with a real temporary file."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set') as mock_validate,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
+    def test_the_basis_set_is_used(self):
+        _, hf_data = VQERunner('x.json', basis_set='6-31g').provide_hamiltonian(self.MOLECULE)
 
-            runner = VQERunner(filepath=str(single_molecule_file), basis_set='sto3g')
-            molecules = runner.load_molecules()
-
-            mock_load.assert_called_once_with(str(single_molecule_file))
-            mock_validate.assert_called_once_with('sto3g')
-            assert molecules == [mock_molecule]
-
-    @staticmethod
-    def _run_with_scale(tmp_path, molecules, **kwargs):
-        """Run the batch loop on a real file; return the runner and the molecules it processed."""
-        path = tmp_path / 'molecules.json'
-        path.write_text(json.dumps(molecules))
-        runner = VQERunner(filepath=str(path), basis_set='sto3g', **kwargs)
-
-        # RuntimeError: raised at the end when a molecule failed
-        with (
-            patch.object(runner, '_process_molecule') as process,
-            contextlib.suppress(RuntimeError),
-        ):
-            runner.run()
-
-        return runner, {call.args[0]: call.args[1] for call in process.call_args_list}
-
-    def test_run_applies_the_geometry_scale(self, tmp_path):
-        _, processed = self._run_with_scale(tmp_path, [H2], geometry_scale=1.5)
-
-        coords = np.asarray(processed[0].coords, dtype=float)
-        assert float(np.linalg.norm(coords[1] - coords[0])) == pytest.approx(1.1121, abs=1e-12)
-
-    def test_molecule_that_cannot_be_scaled_fails_alone(self, tmp_path):
-        broken = {**H2, 'masses': [1.008]}
-        runner, processed = self._run_with_scale(tmp_path, [broken, H2], geometry_scale=1.25)
-
-        assert runner._failed == [0]
-        assert list(processed) == [1]
-
-    def test_whole_number_scale_has_the_same_name_as_the_float(self):
-        runner = VQERunner(filepath='/path/to/molecules.json', geometry_scale=1)
-        assert str(runner.geometry_scale) == '1.0'
+        assert hf_data.num_spatial_orbitals == 4
 
     def test_unconverged_hartree_fock_is_an_error(self):
         # HF at three times its bond length: the SCF does not converge at STO-3G
-        runner = VQERunner(filepath='/path/to/molecules.json', basis_set='sto3g', geometry_scale=3)
         stretched = MoleculeInfo(symbols=['F', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 2.7504)])
-        with pytest.raises(ValueError, match='did not converge'):
-            runner.provide_hamiltonian(stretched)
 
-    def test_process_molecule_records_the_geometry_scale(self, single_molecule_file):
-        runner = VQERunner(
-            filepath=str(single_molecule_file), basis_set='sto3g', geometry_scale=1.25
-        )
-        runner.molecule_names = ['H2']
-        run = Mock(
-            hamiltonian_time=0.1, mapping_time=0.1, vqe_time=0.1, hf_reference_energy=-1.117
-        )
-        run.result = Mock(
-            total_energy=-1.0, iteration_list=[], step_list=[], optimal_parameters=[]
-        )
-        with (
-            patch.object(runner, 'run_vqe', return_value=run),
-            patch.object(runner, '_collect_hf_deviation_metrics', return_value={}),
-            patch.object(runner, '_build_metrics_data', return_value={}),
-        ):
-            decorated = runner._process_molecule(0, Mock())
-        assert decorated.geometry_scale == 1.25
+        with pytest.raises(ValueError, match=r"converge for \['F', 'H'\] in sto3g at .* 3\.0"):
+            VQERunner('x.json', geometry_scale=3).provide_hamiltonian(stretched)
 
-    def test_load_molecules_error(self, invalid_molecule_file):
-        """Test error handling during molecule loading with invalid file."""
-        with patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load:
-            mock_load.side_effect = ValueError('Invalid XYZ format')
+    @pytest.fixture
+    def driver(self):
+        with patch.object(vqe_runner.PySCFDriver, 'from_molecule') as from_molecule:
+            problem = from_molecule.return_value.run.return_value
+            problem.num_particles, problem.num_spatial_orbitals = (1, 1), 2
+            yield from_molecule.return_value
 
-            runner = VQERunner(filepath=str(invalid_molecule_file), basis_set='sto3g')
+    @pytest.mark.parametrize(
+        ('particles', 'orbitals', 'message'),
+        [
+            ((0, 0), 2, 'is empty'),
+            ((1, 1), 0, 'is empty'),
+            (None, 2, 'incomplete problem'),
+            ((1, 1), None, 'incomplete problem'),
+        ],
+    )
+    def test_nothing_to_solve_is_an_error(self, driver, particles, orbitals, message):
+        """Without this the run would return 0.0 Ha as if it were a result."""
+        problem = driver.run.return_value
+        problem.num_particles, problem.num_spatial_orbitals = particles, orbitals
 
-            with pytest.raises(ValueError):
-                runner.load_molecules()
+        with pytest.raises(ValueError, match=message):
+            VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
 
-    def test_provide_hamiltonian(self):
-        """Test Hamiltonian generation."""
-        with patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver:
-            mock_molecule = Mock()
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
+    def test_one_electron_in_one_orbital_is_enough(self, driver):
+        problem = driver.run.return_value
+        problem.num_particles, problem.num_spatial_orbitals = (1, 0), 1
 
-            runner = VQERunner(filepath='dummy.xyz', basis_set='sto3g')
-            result, hf_data = runner.provide_hamiltonian(mock_molecule)
+        VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
 
-            mock_driver.assert_called_once_with(mock_molecule, basis='sto3g')
-            assert result == mock_second_q_op
-            assert hf_data.num_particles == (1, 1)
-            assert hf_data.num_spatial_orbitals == 2
-            assert hf_data.reference_energy == -1.117
-
-    def test_provide_hamiltonian_without_freeze_core_leaves_core_energy_none(self):
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.FreezeCoreTransformer') as mock_transformer,
-        ):
-            mock_driver.return_value.run.return_value = Mock(
-                num_particles=(1, 1),
-                num_spatial_orbitals=2,
-                reference_energy=-1.117,
-                **{'second_q_ops.return_value': [Mock()]},
-            )
-
-            _, hf_data = VQERunner(filepath='dummy.xyz', basis_set='sto3g').provide_hamiltonian(
-                Mock()
-            )
-
-        assert hf_data.core_energy is None
-        mock_transformer.assert_not_called()
-
-    def test_provide_hamiltonian_applies_freeze_core_transformer(self):
-        full = Mock(num_particles=(2, 2), num_spatial_orbitals=6)
-        frozen = Mock(num_particles=(1, 1), num_spatial_orbitals=5, reference_energy=-7.86)
-        frozen.second_q_ops.return_value = [Mock()]
-        frozen.hamiltonian.constants = {
-            'nuclear_repulsion_energy': 0.99,
-            'FreezeCoreTransformer': -7.8,
-        }
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.FreezeCoreTransformer') as mock_transformer,
-        ):
-            # a Mock has no __name__, and the runner looks the energy up by it
-            mock_transformer.__name__ = 'FreezeCoreTransformer'
-            mock_transformer.return_value.transform.return_value = frozen
-            mock_driver.return_value.run.return_value = full
-
-            runner = VQERunner(filepath='dummy.xyz', basis_set='sto3g', freeze_core=True)
-            _, hf_data = runner.provide_hamiltonian(Mock())
-
-        mock_transformer.return_value.transform.assert_called_once_with(full)
-        assert hf_data.core_energy == -7.8
-        assert hf_data.num_spatial_orbitals == 5
-        assert hf_data.num_particles == (1, 1)
-
-    def test_provide_hamiltonian_rejects_empty_active_space(self):
-        with patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver:
-            mock_driver.return_value.run.return_value = Mock(
-                num_particles=(0, 0),
-                num_spatial_orbitals=2,
-                **{'second_q_ops.return_value': [Mock()]},
-            )
-
-            with pytest.raises(ValueError, match='Active space'):
-                VQERunner(filepath='dummy.xyz', basis_set='sto3g').provide_hamiltonian(Mock())
-
-    def test_metrics_data_carries_the_total_and_its_parts(self):
-        result = VQEResult(
-            initial_data=MagicMock(),
-            iteration_list=[],
-            minimum=np.float64(-1.85),
-            optimal_parameters=np.array([0.0]),
-            maxcv=None,
-            minimization_time=np.float64(1.0),
-            nuclear_repulsion_energy=np.float64(0.715),
-        )
-        run = VQERunOutput(
-            result=result,
-            hamiltonian_time=0.0,
-            mapping_time=0.0,
-            vqe_time=0.0,
-            hf_reference_energy=None,
-        )
-
-        metrics = VQERunner(filepath='dummy.xyz')._build_metrics_data(0, 'H2', run, 1.0, {})
-
-        assert metrics['minimum_energy'] == pytest.approx(-1.135)
-        assert metrics['electronic_minimum_energy'] == pytest.approx(-1.85)
-        assert metrics['nuclear_repulsion_energy'] == pytest.approx(0.715)
-        assert metrics['core_energy'] == 0.0  # pushed, so an older value cannot stay behind
-
-    def test_provide_hamiltonian_runs_pyscf_on_one_thread_and_restores_the_count(self):
+    @pytest.mark.parametrize('fails', [False, True])
+    def test_pyscf_runs_on_one_thread_and_the_count_comes_back(self, driver, fails):
         """Threaded PySCF sums in a timing-dependent order; the simulation keeps its threads."""
-        seen = []
+        seen, problem = [], driver.run.return_value
 
-        def run_driver():
+        def run():
             seen.append(lib.num_threads())
-            problem = Mock()
-            problem.second_q_ops.return_value = [Mock()]
-            problem.num_particles = (1, 1)
-            problem.num_spatial_orbitals = 2
-            problem.reference_energy = -1.117
+            if fails:
+                raise RuntimeError('scf failed')
             return problem
 
+        driver.run.side_effect = run
         before = lib.num_threads()
-        with patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver:
-            mock_driver.return_value.run.side_effect = run_driver
-            VQERunner(filepath='dummy.xyz', basis_set='sto3g').provide_hamiltonian(Mock())
+        try:
+            VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
+        except RuntimeError:
+            assert fails
 
         assert seen == [1]
         assert lib.num_threads() == before
 
-    def test_provide_hamiltonian_restores_the_thread_count_when_pyscf_fails(self):
-        before = lib.num_threads()
-        with patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver:
-            mock_driver.return_value.run.side_effect = RuntimeError('scf failed')
-            runner = VQERunner(filepath='dummy.xyz', basis_set='sto3g')
-            with pytest.raises(RuntimeError, match='scf failed'):
-                runner.provide_hamiltonian(Mock())
 
-        assert lib.num_threads() == before
-
-    def test_run_method(self, single_molecule_file):
-        """Test the full VQE run method with a real file."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(filepath=str(single_molecule_file), basis_set='sto3g')
-            runner.run()
-
-            mock_load.assert_called_once()
-            mock_solver.assert_called_once()
-
-            assert len(runner.run_results) == 1
-            result = runner.run_results[0]
-            assert isinstance(result, VQEDecoratedResult)
-            assert result.hamiltonian_time == 0.5
-            assert result.mapping_time == 0.5
-            assert result.vqe_time == 0.5
-
-    def test_no_analytic_defaults_off(self):
-        """The benchmark opt-out is off unless asked for."""
-        runner = VQERunner(filepath='/path/to/molecules.xyz', basis_set='sto3g')
-        assert runner.no_analytic is False
-
-    def test_run_passes_no_analytic_to_solver(self, single_molecule_file):
-        """run() forwards no_analytic to VQESolver: the benchmark CPU-Aer lane depends on it."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(
-                filepath=str(single_molecule_file), basis_set='sto3g', no_analytic=True
-            )
-            runner.run()
-
-            mock_solver.assert_called_once()
-            assert mock_solver.call_args.kwargs['no_analytic'] is True
-
-    def test_run_with_molecule_index(self, multiple_molecules_file):
-        """Test run() with molecule_index filters to a single molecule."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule_names') as mock_names,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_mol_a = Mock()
-            mock_mol_a.symbols = ['H', 'H']
-            mock_mol_b = Mock()
-            mock_mol_b.symbols = ['O', 'H', 'H']
-            mock_load.return_value = [mock_mol_a, mock_mol_b]
-            mock_names.return_value = ['H2', 'H2O']
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(
-                filepath=str(multiple_molecules_file),
-                basis_set='sto3g',
-                molecule_index=1,
-            )
-            runner.run()
-
-            # Only one molecule processed (index 1 = H2O), and the id it carries is its file
-            # index. molecule_names stays intact so _process_molecule can index it by that id.
-            assert len(runner.run_results) == 1
-            assert runner.run_results[0].molecule_id == 1
-            assert runner.molecule_names == ['H2', 'H2O']
-
-    @pytest.mark.parametrize('index', [5, -1])
-    def test_run_with_molecule_index_out_of_range(self, single_molecule_file, index):
-        """run() refuses an index outside the file with a config error naming the flag and range.
-
-        The CLI turns InvalidSolverConfigError into a usage error; a negative index must not wrap.
-        """
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule_names') as mock_names,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-            mock_names.return_value = ['H2']
-
-            runner = VQERunner(
-                filepath=str(single_molecule_file),
-                basis_set='sto3g',
-                molecule_index=index,
-            )
-
-            with pytest.raises(InvalidSolverConfigError) as excinfo:
-                runner.run()
-
-        assert str(excinfo.value) == (
-            f'--molecule-index {index} is out of range for {single_molecule_file} (valid: 0 to 0)'
-        )
-
-    def test_molecule_index_keeps_the_file_index_as_molecule_id(self, multiple_molecules_file):
-        """--molecule-index runs one molecule, but molecule_id must stay that molecule's
-        position in the file: it is recorded on the result and streamed to Kafka, and the
-        Iceberg pipeline reads it back. Slicing the list made every run report id 0."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule_names') as mock_names,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mols = []
-            for symbols in (['H', 'H'], ['O', 'H', 'H'], ['N', 'H', 'H', 'H']):
-                m = Mock()
-                m.symbols = symbols
-                mols.append(m)
-            mock_load.return_value = mols
-            mock_names.return_value = ['H2', 'H2O', 'NH3']
-
-            mock_problem = Mock()
-            mock_problem.second_q_ops.return_value = [Mock()]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-            mock_mapper.return_value.map.return_value = Mock()
-
-            mock_result = _mock_result(iteration_list=[0.5, 0.0], optimal_parameters=[0.1])
-            mock_solver.return_value.solve.return_value = mock_result
-
-            timer_ctx = MagicMock()
-            timer_ctx.__enter__.return_value = timer_ctx
-            timer_ctx.elapsed = 0.5
-            mock_timer.return_value = timer_ctx
-
-            runner = VQERunner(
-                filepath=str(multiple_molecules_file), basis_set='sto3g', molecule_index=2
-            )
-            runner.run()
-
-            assert len(runner.run_results) == 1
-            assert runner.run_results[0].molecule_id == 2
-
-    def test_molecule_index_failure_message_counts_only_the_selected_molecule(
-        self, multiple_molecules_file
-    ):
-        """One molecule is attempted, so the failure count is '1 of 1', not '1 of <file size>'."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule_names') as mock_names,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule'),
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper'),
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-        ):
-            mols = []
-            for symbols in (['H', 'H'], ['O', 'H', 'H'], ['N', 'H', 'H', 'H']):
-                m = Mock()
-                m.symbols = symbols
-                mols.append(m)
-            mock_load.return_value = mols
-            mock_names.return_value = ['H2', 'H2O', 'NH3']
-            mock_solver.return_value.solve.side_effect = RuntimeError('SCF did not converge')
-
-            runner = VQERunner(
-                filepath=str(multiple_molecules_file), basis_set='sto3g', molecule_index=1
-            )
-
-            with pytest.raises(RuntimeError, match=r'1 of 1 molecules failed \(indices \[1\]\)'):
-                runner.run()
-
-    def test_run_with_kafka_enabled(self, single_molecule_file):
-        """Test running with Kafka enabled using a real file."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.VQEKafkaProducer') as mock_kafka,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(
-                filepath=str(single_molecule_file),
-                basis_set='sto3g',
-                kafka=True,
-            )
-            runner.run()
-
-            mock_kafka.assert_called_once()
-            mock_kafka.return_value.send_result.assert_called_once()
-
-    def test_run_with_kafka_error(self, single_molecule_file):
-        """Test handling of Kafka errors with a real file."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.VQEKafkaProducer') as mock_kafka,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            mock_kafka.side_effect = KafkaError('Kafka connection error')
-
-            runner = VQERunner(filepath=str(single_molecule_file), basis_set='sto3g', kafka=True)
-
-            # A failed send must NOT pass as success: run() exits non-zero so the job
-            # is retried instead of silently dropping the paid compute output.
-            with pytest.raises(KafkaProducerError):
-                runner.run()
-
-            # compute is preserved (not lost) and the failure is recorded
-            assert len(runner.run_results) == 1
-            assert runner._undelivered == [0]
-
-    def test_run_with_report_generation(self, single_molecule_file):
-        """Test running with report generation enabled using a real file."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.ReportGenerator') as mock_report,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(filepath=str(single_molecule_file), basis_set='sto3g', report=True)
-            runner.run()
-
-            mock_report.return_value.add_header.assert_called()
-            mock_report.return_value.add_molecule_plot.assert_called_once_with(mock_molecule)
-            mock_report.return_value.generate_report.assert_called_once()
-
-    def test_vqe_algorithm_error(self, single_molecule_file):
-        """Test handling of VQE algorithm errors with a real file."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            mock_solver.return_value.solve.side_effect = RuntimeError('Convergence error')
-
-            runner = VQERunner(filepath=str(single_molecule_file), basis_set='sto3g')
-
-            with pytest.raises(RuntimeError):
-                runner.run()
-
-    def test_multiple_molecules(self, multiple_molecules_file):
-        """Test processing multiple molecules from a real file."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            molecule1 = Mock()
-            molecule1.symbols = ['H', 'H']
-            molecule2 = Mock()
-            molecule2.symbols = ['C', 'O']
-            mock_load.return_value = [molecule1, molecule2]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(filepath=str(multiple_molecules_file), basis_set='sto3g')
-            runner.run()
-
-            assert mock_solver.call_count == 2
-            assert len(runner.run_results) == 2
-
-            mock_driver.assert_any_call(molecule1, basis='sto3g')
-            mock_driver.assert_any_call(molecule2, basis='sto3g')
-
-    def test_failing_molecule_does_not_abort_the_batch(self, multiple_molecules_file):
-        """A molecule that raises is skipped, the rest still run, and run() exits non-zero."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.ReportGenerator') as mock_report,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            molecule1 = Mock()
-            molecule1.symbols = ['H', 'H']
-            molecule2 = Mock()
-            molecule2.symbols = ['C', 'O']
-            mock_load.return_value = [molecule1, molecule2]
-
-            mock_problem = Mock()
-            mock_problem.second_q_ops.return_value = [Mock()]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.side_effect = [
-                RuntimeError('SCF did not converge'),
-                mock_result,
-            ]
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(
-                filepath=str(multiple_molecules_file), basis_set='sto3g', report=True
-            )
-
-            with pytest.raises(RuntimeError, match=r'1 of 2 molecules failed \(indices \[0\]\)'):
-                runner.run()
-
-            assert mock_solver.return_value.solve.call_count == 2
-            assert runner._failed == [0]
-            assert len(runner.run_results) == 1
-            # The partial report is the point of continuing: it must survive the failure.
-            mock_report.return_value.generate_report.assert_called_once()
-
-    def test_invalid_solver_config_propagates(self, multiple_molecules_file):
-        """A flag mistake fails every molecule the same way, so run() stops on the first one
-        and raises the config error itself, not the 'N molecules failed' RuntimeError."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            molecule1 = Mock()
-            molecule1.symbols = ['H', 'H']
-            molecule2 = Mock()
-            molecule2.symbols = ['C', 'O']
-            mock_load.return_value = [molecule1, molecule2]
-
-            mock_problem = Mock()
-            mock_problem.second_q_ops.return_value = [Mock()]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-            mock_mapper.return_value.map.return_value = Mock()
-
-            mock_solver.return_value.solve.side_effect = InvalidSolverConfigError(
-                'Optimizer L-BFGS-B needs a gradient'
-            )
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(filepath=str(multiple_molecules_file), basis_set='sto3g')
-
-            with pytest.raises(InvalidSolverConfigError, match='needs a gradient'):
-                runner.run()
-
-            assert mock_solver.return_value.solve.call_count == 1
-            assert runner._failed == []
-            assert runner.run_results == []
-
-    def test_failed_molecule_and_undelivered_result_both_reported(
-        self, multiple_molecules_file, tmp_path, monkeypatch
-    ):
-        """A solver failure plus a spooled send failure surface in one KafkaProducerError."""
-        monkeypatch.setattr(
-            'quantum_pipeline.runners.vqe_runner.UNDELIVERED_DIR', tmp_path / 'undelivered'
-        )
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper'),
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.VQEKafkaProducer') as mock_kafka,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_load.return_value = [Mock(symbols=['H', 'H']), Mock(symbols=['C', 'O'])]
-            mock_driver.return_value.run.return_value = Mock(
-                num_particles=(1, 1),
-                num_spatial_orbitals=2,
-                reference_energy=-1.117,
-                second_q_ops=Mock(return_value=[Mock()]),
-            )
-            mock_result = Mock(
-                minimum=-1.0,
-                total_energy=-1.0,
-                iteration_list=[0.5, -1.0],
-                step_list=[0.5, -1.0],
-                budget_hit=False,
-                optimal_parameters=[0.1],
-            )
-            mock_result.initial_data.optimizer = 'COBYLA'
-            mock_result.initial_data.ansatz_reps = 3
-            mock_solver.return_value.solve.side_effect = [RuntimeError('SCF'), mock_result]
-            mock_kafka.return_value.send_result.side_effect = KafkaProducerError('broker down')
-            mock_kafka.return_value.serializer.serialize.return_value = {'molecule_id': 1}
-            mock_timer.return_value.__enter__.return_value.elapsed = 0.5
-
-            runner = VQERunner(
-                filepath=str(multiple_molecules_file), basis_set='sto3g', kafka=True
-            )
-
-            with pytest.raises(
-                KafkaProducerError,
-                match=r'failed to stream.*Also: 1 of 2 molecules failed \(indices \[0\]\)',
-            ):
-                runner.run()
-
-            assert runner._failed == [0]
-            assert runner._undelivered == [1]
-
-    def test_with_convergence_threshold(self, single_molecule_file):
-        """Test with custom convergence threshold using a real file."""
-        with (
-            patch('quantum_pipeline.runners.vqe_runner.load_molecule') as mock_load,
-            patch('quantum_pipeline.runners.vqe_runner.validate_basis_set'),
-            patch('quantum_pipeline.runners.vqe_runner.PySCFDriver.from_molecule') as mock_driver,
-            patch('quantum_pipeline.runners.vqe_runner.JordanWignerMapper') as mock_mapper,
-            patch('quantum_pipeline.runners.vqe_runner.VQESolver') as mock_solver,
-            patch('quantum_pipeline.runners.vqe_runner.Timer') as mock_timer,
-        ):
-            mock_molecule = Mock()
-            mock_molecule.symbols = ['H', 'H']
-            mock_load.return_value = [mock_molecule]
-
-            mock_problem = Mock()
-            mock_second_q_op = Mock()
-            mock_problem.second_q_ops.return_value = [mock_second_q_op]
-            mock_problem.num_particles = (1, 1)
-            mock_problem.num_spatial_orbitals = 2
-            mock_problem.reference_energy = -1.117
-            mock_driver.return_value.run.return_value = mock_problem
-
-            mock_qubit_op = Mock()
-            mock_mapper.return_value.map.return_value = mock_qubit_op
-
-            mock_result = _mock_result()
-            mock_solver.return_value.solve.return_value = mock_result
-
-            mock_timer_context = MagicMock()
-            mock_timer_context.__enter__.return_value = mock_timer_context
-            mock_timer_context.elapsed = 0.5
-            mock_timer.return_value = mock_timer_context
-
-            runner = VQERunner(
-                filepath=str(single_molecule_file),
-                basis_set='sto3g',
-                max_steps=None,
-                convergence_threshold=1e-6,
-            )
-            runner.run()
-
-            mock_solver.assert_called_once_with(
-                qubit_op=mock_qubit_op,
-                backend_config=runner.backend_config,
-                max_steps=None,
-                optimization_level=3,
-                optimizer='COBYLA',
-                ansatz_reps=3,
-                ansatz_type='EfficientSU2',
-                default_shots=1024,
-                no_analytic=False,
-                convergence_threshold=1e-6,
-                seed=None,
-                init_strategy='random',
-                # Defaults to None at the VQERunner/VQESolver level; the CLI supplies
-                # DEFAULTS['max_evaluations']. This test constructs the runner directly, so the
-                # ceiling is unset here even though convergence_threshold is set.
-                max_evaluations=None,
-                # hf_data is now always passed (EP needs it structurally); ANY because
-                # it wraps a Mock nuclear_repulsion_energy that can't be reconstructed here.
-                hf_data=ANY,
-                mapper=mock_mapper.return_value,
-            )
-
-    def test_static_methods(self):
-        """Test the static methods of VQERunner."""
-        with patch(
-            'quantum_pipeline.runners.vqe_runner.BackendConfig.default_backend_config'
-        ) as mock_default:
-            mock_backend = Mock()
-            mock_default.return_value = mock_backend
-
-            default_backend = VQERunner.default_backend()
-
-            mock_default.assert_called_once()
-            assert default_backend == mock_backend
-
-
-class TestStreamResultDeadLetter:
-    """Streaming failures must be loud and recoverable, never silently swallowed."""
+class TestRun:
+    """The batch loop with the compute step replaced."""
 
     @staticmethod
-    def _runner():
-        return VQERunner(filepath='x.json', basis_set='sto3g')
+    def _run(runner, outcome):
+        """`outcome` maps the symbols of a molecule to its output or its error."""
 
-    def test_successful_send_returns_true_no_undelivered(self):
-        runner = self._runner()
-        runner._producer = Mock()  # send_result succeeds (no exception)
-        assert runner._stream_result(Mock(), 0) is True
-        assert runner._undelivered == []
+        def compute(molecule, _backend):
+            value = outcome(molecule) if callable(outcome) else outcome
+            if isinstance(value, Exception):
+                raise value
+            return value
 
-    def test_failed_send_spools_to_disk_and_records(self, tmp_path, monkeypatch):
-        """A transient send failure (producer exists) spools the result for replay."""
-        monkeypatch.setattr(
-            'quantum_pipeline.runners.vqe_runner.UNDELIVERED_DIR', tmp_path / 'undelivered'
+        with patch.object(runner, 'run_vqe', side_effect=compute) as run_vqe:
+            try:
+                runner.run()
+            finally:
+                runner.computed = [call.args[0].symbols for call in run_vqe.call_args_list]
+
+    def test_every_molecule_becomes_a_result(self, molecule_file):
+        runner = VQERunner(molecule_file(H2, WATER), basis_set='6-31g', geometry_scale=1.5)
+
+        self._run(runner, _output())
+
+        assert [r.molecule_id for r in runner.run_results] == [0, 1]
+        assert [r.molecule.symbols for r in runner.run_results] == [['H', 'H'], ['O', 'H', 'H']]
+        first = runner.run_results[0]
+        assert (first.basis_set, first.geometry_scale) == ('6-31g', 1.5)
+        assert (first.hamiltonian_time, first.mapping_time, first.vqe_time) == (1.0, 2.0, 4.0)
+        assert first.total_time == 7.0
+        # the stored molecule is the stretched one that was computed
+        assert np.linalg.norm(np.subtract(*first.molecule.coords)) == pytest.approx(1.1121)
+
+    def test_basis_set_is_checked_before_the_loop(self, molecule_file):
+        runner = VQERunner(molecule_file(H2), basis_set='sto-3g')
+
+        with pytest.raises(ValueError, match='Unsupported basis set'):
+            self._run(runner, _output())
+
+        assert runner.computed == []
+
+    def test_molecule_index_runs_one_and_keeps_its_position_as_id(self, molecule_file):
+        """The id is recorded, streamed and read back by the tables. Slicing the list used to
+        make every such run report id 0."""
+        runner = VQERunner(molecule_file(H2, WATER), molecule_index=1)
+        runner.performance_monitor = MagicMock()
+
+        self._run(runner, _output())
+
+        assert runner.computed == [['O', 'H', 'H']]
+        assert [r.molecule_id for r in runner.run_results] == [1]
+        (metrics,), _ = runner.performance_monitor.export_vqe_metrics_immediate.call_args
+        assert (metrics['molecule_id'], metrics['molecule_symbols']) == (1, 'H2O')
+
+    @pytest.mark.parametrize(
+        ('molecules', 'index', 'valid'),
+        [
+            ([H2], 1, 'valid: 0 to 0'),
+            ([H2, WATER], -1, 'valid: 0 to 1'),
+            ([], 0, 'the file has no molecules'),
+        ],
+    )
+    def test_molecule_index_outside_the_file_is_a_config_error(
+        self, molecule_file, molecules, index, valid
+    ):
+        path = molecule_file(*molecules)
+
+        with pytest.raises(InvalidSolverConfigError) as excinfo:
+            VQERunner(path, molecule_index=index).run()
+
+        assert str(excinfo.value) == (
+            f'--molecule-index {index} is out of range for {path} ({valid})'
         )
-        runner = self._runner()
-        producer = Mock()
-        producer.send_result.side_effect = KafkaProducerError('broker down')
-        producer.serializer.serialize.return_value = {'molecule_id': 3, 'energy': -1.0}
-        runner._producer = producer
 
-        assert runner._stream_result(Mock(), 3) is False
-        assert runner._undelivered == [3]
+    def test_failing_molecule_does_not_stop_the_others(self, molecule_file):
+        """The exit is still an error, but hours of finished results and the report survive."""
+        broken = {**H2, 'name': 'broken', 'masses': [1.008]}  # cannot be scaled
+        runner = VQERunner(molecule_file(broken, WATER, H2), geometry_scale=1.25, report=True)
+        runner.report_gen = MagicMock()
 
-        spooled = tmp_path / 'undelivered' / 'molecule_3_s1.0.json'
-        assert spooled.exists()
-        assert json.loads(spooled.read_text()) == {
-            'molecule_id': 3,
-            'energy': -1.0,
+        with (
+            patch.object(vqe_runner, 'AnsatzViewer'),
+            pytest.raises(
+                RuntimeError,
+                match=r'2 of 3 molecules failed \(indices \[0, 1\]\); 1 results completed',
+            ),
+        ):
+            self._run(runner, lambda m: RuntimeError('SCF') if 'O' in m.symbols else _output())
+
+        assert [r.molecule_id for r in runner.run_results] == [2]
+        runner.report_gen.generate_report.assert_called_once_with()
+
+    def test_config_error_stops_the_batch(self, molecule_file):
+        """A flag mistake fails every molecule the same way."""
+        runner = VQERunner(molecule_file(H2, WATER))
+
+        with pytest.raises(InvalidSolverConfigError, match='needs a gradient'):
+            self._run(runner, InvalidSolverConfigError('L-BFGS-B needs a gradient'))
+
+        assert runner.computed == [['H', 'H']]
+
+    def test_settings_reach_the_solver(self, molecule_file):
+        runner = VQERunner(
+            molecule_file(H2),
+            max_steps=7,
+            max_evaluations=70,
+            optimizer='SLSQP',
+            ansatz_reps=2,
+            ansatz_type='RealAmplitudes',
+            default_shots=None,
+            no_analytic=True,
+            seed=11,
+            init_strategy='hf',
+        )
+        with patch.object(vqe_runner, 'VQESolver') as solver:
+            solver.return_value.solve.return_value = _output().result
+            runner.run()
+
+        kwargs = solver.call_args.kwargs
+        assert kwargs.pop('qubit_op').num_qubits == 4
+        assert kwargs.pop('hf_data').num_particles == (1, 1)
+        assert isinstance(kwargs.pop('mapper'), JordanWignerMapper)
+        assert kwargs == {
+            'backend_config': runner.backend_config,
+            'optimization_level': runner.optimization_level,
+            'max_steps': 7,
+            'max_evaluations': 70,
+            'convergence_threshold': None,
+            'optimizer': 'SLSQP',
+            'ansatz_reps': 2,
+            'ansatz_type': 'RealAmplitudes',
+            'default_shots': None,
+            'no_analytic': True,
+            'seed': 11,
+            'init_strategy': 'hf',
         }
 
-    def test_failed_send_without_producer_still_spools(self, tmp_path, monkeypatch):
-        """Broker down at init leaves no producer, but the result must still reach disk."""
-        monkeypatch.setattr(
-            'quantum_pipeline.runners.vqe_runner.UNDELIVERED_DIR', tmp_path / 'undelivered'
-        )
-        runner = self._runner()
-        with (
-            patch(
-                'quantum_pipeline.runners.vqe_runner.VQEKafkaProducer',
-                side_effect=KafkaProducerError('no brokers'),
-            ),
-            patch(
-                'quantum_pipeline.runners.vqe_runner.VQEDecoratedResultInterface'
-            ) as mock_interface,
-        ):
-            mock_interface.return_value.serialize.return_value = {'molecule_id': 0}
-            assert runner._stream_result(Mock(), 0) is False
 
-        assert runner._undelivered == [0]
-        assert runner._producer is None
-        spooled = tmp_path / 'undelivered' / 'molecule_0_s1.0.json'
-        assert json.loads(spooled.read_text()) == {'molecule_id': 0}
+class TestDeviationScore:
+    """100 at the Hartree-Fock energy, minus 20 per factor of ten in millihartree."""
+
+    @staticmethod
+    def _score(total, hf):
+        result = _output(minimum=total, nuclear=None).result
+        return VQERunner('x.json')._collect_hf_deviation_metrics('H2', result, hf)
+
+    @pytest.mark.parametrize(
+        ('deviation', 'score'),
+        [
+            (-0.009, 80.0),  # 9 mHa + 1 = 10
+            (-0.099, 60.0),  # 99 mHa + 1 = 100
+            (0.099, 60.0),  # above the reference counts the same
+            (-1000.0, 0.0),  # never negative
+        ],
+    )
+    def test_score_falls_with_the_logarithm(self, deviation, score):
+        metrics = self._score(-2.0 + deviation, -2.0)
+
+        assert metrics == {
+            'reference_available': True,
+            'reference_energy_hartree': -2.0,
+            'energy_error_hartree': pytest.approx(deviation),
+            'energy_error_millihartree': pytest.approx(1000 * deviation),
+            'relative_error_percent': pytest.approx(50 * abs(deviation)),
+            'hf_deviation_score': pytest.approx(score),
+        }
+
+    def test_rounding_noise_scores_exactly_one_hundred(self):
+        assert self._score(-2.0 - 5e-11, -2.0)['hf_deviation_score'] == 100.0
+        assert self._score(-2.0 - 5e-10, -2.0)['hf_deviation_score'] < 100.0
+
+    def test_no_reference_no_score(self):
+        metrics = self._score(-1.0, None)
+
+        assert metrics.pop('reference_available') is False
+        assert set(metrics.values()) == {None}
+
+
+class TestMetrics:
+    @pytest.fixture
+    def exported(self, molecule_file, monkeypatch):
+        """Run one molecule and return the metrics dict pushed for it."""
+
+        def run(output, **settings):
+            monkeypatch.setenv('CONTAINER_TYPE', 'gpu1')
+            runner = VQERunner(molecule_file(H2), **settings)
+            runner.performance_monitor = MagicMock()
+            with patch.object(runner, 'run_vqe', return_value=output):
+                runner.run()
+            self.monitor = runner.performance_monitor
+            (metrics,), _ = self.monitor.export_vqe_metrics_immediate.call_args
+            return metrics
+
+        return run
+
+    def test_everything_a_run_exports(self, exported):
+        metrics = exported(_output(core=-7.8, hf=-8.935 + 0.099), geometry_scale=1.25)
+
+        assert metrics == {
+            'container_type': 'gpu1',
+            'molecule_id': 0,
+            'molecule_symbols': 'H2',
+            'basis_set': 'sto3g',
+            'optimizer': 'COBYLA',
+            'geometry_scale': 1.25,
+            'backend_type': 'CPU',
+            'total_time': 7.0,
+            'hamiltonian_time': 1.0,
+            'mapping_time': 2.0,
+            'vqe_time': 4.0,
+            # the total: electronic + nuclear repulsion + frozen core
+            'minimum_energy': pytest.approx(-8.935),
+            'electronic_minimum_energy': -1.85,
+            'nuclear_repulsion_energy': 0.715,
+            'core_energy': -7.8,
+            'iterations_count': 3,
+            'steps_count': 2,  # row 0 is the starting point, not a step
+            'nfev': 3,
+            'nit': 2,
+            'budget_hit': 1,
+            'stop_reason': STOP_REASON_MAX_STEPS,
+            'optimal_parameters_count': 4,
+            'reference_energy': pytest.approx(-8.836),
+            'energy_error_hartree': pytest.approx(-0.099),
+            'energy_error_millihartree': pytest.approx(-99),
+            'hf_deviation_score': pytest.approx(60),
+        }
+
+    def test_values_a_run_does_not_have(self, exported):
+        output = _output(nuclear=None, hf=None)
+        output.result.budget_hit = output.result.stop_reason = None
+
+        metrics = exported(output)
+
+        # pushed as a number, so an older value cannot stay behind in the PushGateway
+        assert metrics['core_energy'] == 0.0
+        assert metrics['stop_reason'] == 'unknown'
+        for name in ('nuclear_repulsion_energy', 'budget_hit', 'hf_deviation_score'):
+            assert metrics[name] is None
+
+    def test_context_is_set_before_and_after_the_run(self, exported):
+        """Snapshots taken during a run carry the settings; the one at the end the outcome."""
+        exported(_output(), max_steps=5, max_evaluations=50)
+
+        before, after = (c.kwargs for c in self.monitor.set_experiment_context.call_args_list)
+        assert before == {
+            'molecule_id': 0,
+            'molecule_symbols': 'H2',
+            'basis_set': 'sto3g',
+            'optimizer': 'COBYLA',
+            'max_steps': 5,
+            'max_evaluations': 50,
+            'backend_type': 'CPU',
+        }
+        assert after == {
+            'total_time': 7.0,
+            'minimum_energy': pytest.approx(-1.135),
+            'hamiltonian_time': 1.0,
+            'mapping_time': 2.0,
+            'vqe_time': 4.0,
+            'iterations_count': 3,
+            'steps_count': 2,
+            'stop_reason': STOP_REASON_MAX_STEPS,
+            'optimal_parameters_count': 4,
+        }
+
+    @pytest.mark.parametrize('enabled', [True, False])
+    def test_snapshots_are_stored_only_when_monitoring_is_on(self, molecule_file, enabled):
+        runner = VQERunner(molecule_file(H2))
+        runner.performance_monitor = MagicMock()
+        runner.performance_monitor.is_enabled.return_value = enabled
+        runner.performance_monitor.collect_metrics_snapshot.side_effect = ['start', 'end']
+
+        with patch.object(runner, 'run_vqe', return_value=_output()):
+            runner.run()
+
+        (result,) = runner.run_results
+        stored = (result.performance_start, result.performance_end)
+        assert stored == (('start', 'end') if enabled else (None, None))
+
+    def test_failed_export_does_not_fail_the_molecule(self, molecule_file):
+        runner = VQERunner(molecule_file(H2))
+        runner.performance_monitor = MagicMock()
+        runner.performance_monitor.export_vqe_metrics_immediate.side_effect = OSError('down')
+
+        with patch.object(runner, 'run_vqe', return_value=_output()):
+            runner.run()
+
+        assert len(runner.run_results) == 1
+
+
+class TestKafka:
+    """A result that cannot be sent must be saved and must make the run fail."""
+
+    @pytest.fixture
+    def producer(self):
+        with patch.object(vqe_runner, 'VQEKafkaProducer') as producer:
+            producer.return_value.serializer.serialize.side_effect = lambda r: {
+                'molecule_id': r.molecule_id
+            }
+            yield producer
+
+    @staticmethod
+    def _run(runner, fail=()):
+        def compute(molecule, _backend):
+            if len(molecule.symbols) in fail:
+                raise RuntimeError('SCF')
+            return _output()
+
+        with patch.object(runner, 'run_vqe', side_effect=compute):
+            runner.run()
+
+    def test_all_results_go_through_one_producer(self, molecule_file, producer, undelivered):
+        runner = VQERunner(molecule_file(H2, WATER), kafka=True)
+
+        self._run(runner)
+
+        producer.assert_called_once_with(runner.kafka_config)
+        sent = [call.args[0] for call in producer.return_value.send_result.call_args_list]
+        assert sent == runner.run_results
+        producer.return_value.close.assert_called_once_with()
+        assert not undelivered.exists()
+
+    def test_unsent_results_are_saved_per_scale(self, molecule_file, producer, undelivered):
+        producer.return_value.send_result.side_effect = [KafkaProducerError('down'), None]
+        path = molecule_file(H2, WATER)
+
+        with pytest.raises(
+            KafkaProducerError, match=r'1 of 2 results .* \(molecule indices \[0\]\)'
+        ):
+            self._run(VQERunner(path, kafka=True))
+        # a second run at another scale: the folder is already there, the file has its own name
+        producer.return_value.send_result.side_effect = KafkaProducerError('down')
+        with pytest.raises(KafkaProducerError):
+            self._run(VQERunner(path, kafka=True, geometry_scale=1.5))
+
+        saved = {p.name: json.loads(p.read_text()) for p in undelivered.iterdir()}
+        assert saved == {
+            'molecule_0_s1.0.json': {'molecule_id': 0},
+            'molecule_0_s1.5.json': {'molecule_id': 0},
+            'molecule_1_s1.5.json': {'molecule_id': 1},
+        }
+        producer.return_value.close.assert_called()
+
+    def test_no_broker_at_all_still_saves_the_result(self, molecule_file, producer, undelivered):
+        producer.side_effect = KafkaProducerError('no brokers')
+
+        with (
+            patch.object(vqe_runner, 'VQEDecoratedResultInterface') as interface,
+            pytest.raises(KafkaProducerError, match='1 of 1 results'),
+        ):
+            interface.return_value.serialize.return_value = {'molecule_id': 0}
+            self._run(VQERunner(molecule_file(H2), kafka=True))
+
+        assert (undelivered / 'molecule_0_s1.0.json').exists()
+
+    def test_both_kinds_of_failure_are_reported(self, molecule_file, producer):
+        producer.return_value.send_result.side_effect = KafkaProducerError('down')
+        runner = VQERunner(molecule_file(H2, WATER), kafka=True)
+
+        with pytest.raises(
+            KafkaProducerError,
+            match=r'indices \[1\].*Also: 1 of 2 molecules failed \(indices \[0\]\)',
+        ):
+            self._run(runner, fail={2})
+
+    @pytest.mark.parametrize('problem', ['close', 'save'])
+    def test_trouble_while_cleaning_up_does_not_hide_the_results(
+        self, molecule_file, producer, problem
+    ):
+        runner = VQERunner(molecule_file(H2), kafka=True)
+        if problem == 'close':
+            producer.return_value.close.side_effect = OSError('gone')
+            self._run(runner)
+        else:
+            producer.return_value.send_result.side_effect = KafkaProducerError('down')
+            producer.return_value.serializer.serialize.side_effect = OSError('disk full')
+            with pytest.raises(KafkaProducerError, match='1 of 1 results'):
+                self._run(runner)
+
+        assert len(runner.run_results) == 1
+
+    def test_without_kafka_nothing_is_created(self, molecule_file, producer):
+        self._run(VQERunner(molecule_file(H2)))
+
+        producer.assert_not_called()
+
+
+def test_report_of_a_real_run(molecule_file, tmp_path, monkeypatch, pdf_pages):
+    """H2 from the molecule file to the finished PDF."""
+    monkeypatch.setattr(settings, 'GEN_DIR', tmp_path)
+    for name in (
+        'MOLECULE_PLOT_DIR',
+        'OPERATOR_COEFFS_PLOT_DIR',
+        'OPERATOR_CPLX_COEFFS_PLOT_DIR',
+        'ENERGY_CONVERGENCE_PLOT_DIR',
+    ):
+        monkeypatch.setattr(settings, name, tmp_path / name)
+    runner = VQERunner(
+        molecule_file({**H2, 'masses': [1.008, 1.008]}),
+        optimizer='L-BFGS-B',
+        default_shots=None,
+        ansatz_reps=1,
+        max_steps=3,
+        seed=4,
+        report=True,
+        geometry_scale=1.25,
+    )
+
+    with patch.object(vqe_runner, 'AnsatzViewer') as ansatz_viewer:
+        runner.run()
+    plt.close('all')
+
+    (result,) = runner.run_results
+    ansatz_viewer.assert_called_once_with(result.vqe_result.initial_data.ansatz, ['H', 'H'])
+    ansatz_viewer.return_value.save_circuit.assert_called_once_with()
+
+    structure, table, operators, convergence = pdf_pages(tmp_path / 'quantum_report.pdf')
+    assert structure.text == (
+        'Structure of the molecule in 3D Energy analysis Results of VQE algorithm:'
+    )
+    for name, value in {
+        'Minimum Energy \\(total\\)': f'{result.vqe_result.total_energy:.6f} Ha',
+        'Minimum Energy \\(electronic\\)': f'{result.vqe_result.minimum:.6f} Ha',
+        'Energy offset \\(nuclear repulsion + frozen core\\)': '0.571003 Ha',
+        'Optimizer': 'L-BFGS-B',
+        'Steps': '3',
+        'nfev': str(result.vqe_result.nfev),
+        'nit': '3',
+        'Stop reason': STOP_REASON_MAX_STEPS,
+        'Minimum from evaluation': str(result.vqe_result.minimum_evaluation),
+        'Budget hit': 'True',
+        'Ansatz Repetitions': '1',
+        'Basis set': 'sto3g',
+        'Geometry scale': '1.25',
+    }.items():
+        assert f' {name} {value}' in table.text, name
+    assert operators.text == (
+        'Real coefficients of the operators Complex coefficients of the operators'
+    )
+    assert convergence.text.startswith('Energy convergence of the algorithm')
+    assert 'Ansatz circuit for the molecule was generated' in convergence.text
+    assert [page.images for page in (structure, table, operators, convergence)] == [1, 0, 2, 1]
