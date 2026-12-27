@@ -1,3 +1,4 @@
+import matplotlib.pyplot as plt
 from qiskit.visualization import circuit_drawer
 
 from quantum_pipeline.configs import settings
@@ -18,19 +19,20 @@ class AnsatzViewer:
     def save_circuit(self):
         """Save the ansatz circuit and its decomposed version as images."""
         try:
-            circuit_drawer(
+            figure = circuit_drawer(
                 self.ansatz,
                 output='mpl',
                 filename=str(
                     get_graph_path(settings.ANSATZ_PLOT_DIR, settings.ANSATZ, self.symbols)
                 ),
             )
+            plt.close(figure)
         except Exception as e:
             self.logger.error(f'Unable to save ansatz: {e}')
 
         # saving the decomposed circuit
         try:
-            circuit_drawer(
+            figure = circuit_drawer(
                 self.ansatz.decompose(),
                 output='mpl',
                 filename=str(
@@ -41,5 +43,6 @@ class AnsatzViewer:
                     )
                 ),
             )
+            plt.close(figure)
         except Exception as e:
             self.logger.error(f'Unable to save decomposed ansatz: {e}')

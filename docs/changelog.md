@@ -43,6 +43,8 @@ package.
   Triplet O2 ran with 8 spin-up and 4 spin-down electrons instead of 7 and 5.
 - `--report` works for molecules without `masses` in the file. The field is optional, but the report
   stopped with an error.
+- `--report` closes the drawings of the ansatz. Before, every molecule of a batch left two of them in
+  memory.
 
 ---
 ## [3.2.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.2.0)
