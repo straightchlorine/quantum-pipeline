@@ -225,7 +225,9 @@ def test_run_reaches_the_exact_energy(command, arguments, tolerance):
 
     steps = _option(arguments, '--max-(?:steps|iterations)', None)
     evaluations = _option(arguments, '--max-evaluations', None)
-    assert steps is None or result.nit <= int(steps)
+    # for COBYLA the limit counts evaluations
+    taken = len(result.iteration_list) if 'COBYLA' in arguments else result.nit
+    assert steps is None or taken <= int(steps)
     assert evaluations is None or len(result.iteration_list) <= int(evaluations)
 
 

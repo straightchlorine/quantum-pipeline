@@ -10,7 +10,7 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
-## Unreleased
+## [3.3.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.3.0)
 
 Every run now says how far it is from the exact energy, and the pipeline no longer depends on
 Qiskit Nature. Commands work as before; read the breaking changes if your own code imports the
