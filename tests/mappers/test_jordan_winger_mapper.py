@@ -1,76 +1,72 @@
-"""Tests for Jordan-Wigner mapper implementation."""
+"""The mapped Hamiltonian against PySCF's own exact solver, on real molecules."""
 
 import numpy as np
 import pytest
-from qiskit_nature.second_q.mappers import JordanWignerMapper as JordanWignerMapperQiskit
-from qiskit_nature.second_q.operators import FermionicOp
+from pyscf import fci
+from qiskit.quantum_info import SparsePauliOp
 
+from quantum_pipeline.drivers.hartree_fock import ElectronicIntegrals
 from quantum_pipeline.mappers import JordanWignerMapper
+from quantum_pipeline.runners.vqe_runner import VQERunner
+from quantum_pipeline.structures.molecule import MoleculeInfo
 
-MOLECULAR_LIKE = {
-    '': 0.5,
-    '+_0 -_0': 1.1,
-    '+_1 -_1': 0.7,
-    '+_0 -_1': 0.3,
-    '+_1 -_0': 0.3,
-    '+_0 +_1 -_1 -_0': 0.2,
-}
+H2 = MoleculeInfo(['H', 'H'], [[0, 0, 0], [0, 0, 0.7414]])
+H3_CATION = MoleculeInfo(['H', 'H', 'H'], [[0, 0, 0], [0, 0, 0.87], [0, 0.7534, 0.435]], charge=1)
+LIH = MoleculeInfo(['Li', 'H'], [[0, 0, 0], [0, 0, 1.5949]])
+OH_ANION = MoleculeInfo(['O', 'H'], [[0, 0, 0], [0, 0, 0.9643]], charge=-1)
+OH_RADICAL = MoleculeInfo(['O', 'H'], [[0, 0, 0], [0, 0, 0.9697]], multiplicity=2)
 
 
-@pytest.fixture
-def mapper():
-    return JordanWignerMapper()
+def _integrals(molecule):
+    return VQERunner('x.json', freeze_core=True).provide_hamiltonian(molecule)
 
 
 @pytest.mark.parametrize(
-    'terms',
-    [
-        pytest.param({'+_0': 1.0}, id='creation'),
-        pytest.param({'+_0 -_0': 1.0}, id='number'),
-        pytest.param({'+_0 -_1': 1.0 + 0.5j, '+_1 -_0': 1.0 - 0.5j}, id='complex'),
-        pytest.param({'+_0 -_1': 0.0, '+_1 -_0': -2.0}, id='zero-and-negative'),
-        pytest.param({'+_0 +_1 -_2 -_3': 1.5, '': 0.5}, id='two-body-and-constant'),
-        pytest.param({'+_10 -_11': 1.0}, id='high-index'),
-        pytest.param(MOLECULAR_LIKE, id='molecular'),
-    ],
+    'molecule',
+    [H2, H3_CATION, LIH, OH_ANION, OH_RADICAL],
+    ids=['H2', 'H3+', 'LiH', 'OH-', 'OH'],
 )
-def test_result_equals_the_qiskit_mapping(mapper, terms):
-    """Sorting must not change the operator, only the order of its terms."""
-    op = FermionicOp(terms)
+def test_lowest_energies_equal_full_ci(molecule):
+    """PySCF never sees our operator: it solves the same integrals its own way."""
+    integrals, hf_data = _integrals(molecule)
+    n, (up, down) = hf_data.num_spatial_orbitals, hf_data.num_particles
+    exact, _ = fci.direct_spin1.kernel(*integrals, n, (up, down), nroots=3, conv_tol=1e-12)
 
-    ours = mapper.map(op)
+    matrix = JordanWignerMapper().map(integrals).to_matrix(sparse=True)
+    states = np.arange(4**n)
+    in_sector = (np.bitwise_count(states % 2**n) == up) & (np.bitwise_count(states >> n) == down)
+    block = matrix[in_sector][:, in_sector].toarray()
 
-    assert ours.num_qubits == op.register_length
-    difference = (ours - JordanWignerMapperQiskit().map(op)).simplify()
-    np.testing.assert_allclose(difference.coeffs, 0, atol=1e-12)
-
-
-def test_empty_operator_maps_to_zero(mapper):
-    qubit_op = mapper.map(FermionicOp({}))
-
-    assert qubit_op.num_qubits == 0
-    assert qubit_op.coeffs.tolist() == [0]
+    np.testing.assert_allclose(np.linalg.eigvalsh(block)[:3], exact, atol=1e-9)
 
 
-def test_none_is_rejected(mapper):
-    with pytest.raises(ValueError, match='The input operator must not be None'):
-        mapper.map(None)
+def test_h2_operator_has_the_textbook_form():
+    """15 terms on 4 qubits, with one coefficient for all four double-excitation terms."""
+    operator = JordanWignerMapper().map(_integrals(H2)[0])
+    terms = dict(operator.to_list())
+
+    assert len(terms) == 15
+    assert operator.paulis.to_labels() == operator.sort().paulis.to_labels()
+    assert [terms[label] for label in ('XXXX', 'XXYY', 'YYXX', 'YYYY')] == pytest.approx(
+        [0.0453222] * 4, abs=1e-6
+    )
+    assert not operator.coeffs.imag.any()
 
 
-def test_input_term_order_does_not_change_the_operator(mapper):
-    """The driver's term order follows string hashes, so the mapper must not depend on it."""
-    forward = mapper.map(FermionicOp(MOLECULAR_LIKE))
-    backward = mapper.map(FermionicOp(dict(reversed(MOLECULAR_LIKE.items()))))
+def test_rounding_noise_adds_no_terms():
+    """Integrals that symmetry makes zero come out of PySCF as about 1e-9."""
+    integrals, _ = _integrals(H2)
+    noisy = ElectronicIntegrals(
+        integrals.one_body + 5e-9 * (integrals.one_body == 0), integrals[1]
+    )
+    noisy.two_body[np.abs(noisy.two_body) < 1e-12] = 5e-9
 
-    assert forward.paulis.to_labels() == backward.paulis.to_labels()
-    np.testing.assert_array_equal(forward.coeffs, backward.coeffs)
-
-
-def test_output_terms_are_sorted(mapper):
-    qubit_op = mapper.map(FermionicOp(MOLECULAR_LIKE))
-
-    assert qubit_op.paulis.to_labels() == qubit_op.sort().paulis.to_labels()
+    assert len(JordanWignerMapper().map(noisy)) == 15
 
 
-def test_get_qiskit_mapper(mapper):
-    assert isinstance(mapper.get_qiskit_mapper(), JordanWignerMapperQiskit)
+def test_one_orbital_with_one_electron():
+    """h = -1 Ha per electron: H = -1 (n_up + n_down)."""
+    integrals = ElectronicIntegrals(np.array([[-1.0]]), np.zeros((1, 1, 1, 1)))
+
+    expected = SparsePauliOp(['II', 'IZ', 'ZI'], [-1.0, 0.5, 0.5])
+    assert JordanWignerMapper().map(integrals).equiv(expected)

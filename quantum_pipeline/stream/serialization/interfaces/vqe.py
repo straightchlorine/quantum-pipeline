@@ -11,9 +11,8 @@ from avro.io import BinaryDecoder, BinaryEncoder, DatumReader, DatumWriter
 from numpy import float32, float64, int32, int64, ndarray
 from qiskit.circuit import QuantumCircuit
 from qiskit.qasm3 import dumps, loads
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
-from qiskit_nature.units import DistanceUnit
 
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import (
     VQEDecoratedResult,
     VQEInitialData,
@@ -425,7 +424,7 @@ class MoleculeInfoInterface(AvroInterfaceBase[MoleculeInfo]):
                 'coords': self._convert_to_primitives(obj.coords),
                 'multiplicity': obj.multiplicity,
                 'charge': obj.charge,
-                'units': obj.units.value.lower(),
+                'units': obj.units,
                 'masses': self._convert_to_primitives(obj.masses),
             }
         }
@@ -447,7 +446,7 @@ class MoleculeInfoInterface(AvroInterfaceBase[MoleculeInfo]):
             coords=coords,
             multiplicity=mol['multiplicity'],
             charge=mol['charge'],
-            units=getattr(DistanceUnit, mol['units'].upper()),
+            units=mol['units'],
             masses=masses,
         )
 

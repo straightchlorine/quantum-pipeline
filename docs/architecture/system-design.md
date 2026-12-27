@@ -18,7 +18,7 @@ with concrete implementations:
 
 - [`VQERunner`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/runners/vqe_runner.py) - orchestrates the full pipeline per molecule
 - [`VQESolver`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/solvers/vqe_solver.py) - ansatz construction, circuit preparation, optimization loop
-- [`JordanWignerMapper`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/mappers/jordan_winger_mapper.py) - fermionic-to-qubit operator mapping
+- [`JordanWignerMapper`](https://codeberg.org/piotrkrzysztof/quantum-pipeline/src/branch/master/quantum_pipeline/mappers/jordan_winger_mapper.py) - builds the qubit Hamiltonian from the molecule's integrals
 
 By default `VQERunner.run()` processes every molecule in the input file. Passing
 `--molecule-index` restricts a run to a single molecule. That single-molecule

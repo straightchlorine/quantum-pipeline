@@ -3,7 +3,6 @@ from io import BytesIO
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -12,6 +11,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
 from quantum_pipeline.report.configuration import ReportConfiguration
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import VQEProcess
 from quantum_pipeline.utils.logger import get_logger
 from quantum_pipeline.visual.energy import EnergyPlotter

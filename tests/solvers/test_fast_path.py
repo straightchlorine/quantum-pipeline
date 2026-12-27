@@ -12,11 +12,8 @@ import pytest
 from qiskit.quantum_info import SparsePauliOp
 from qiskit_aer.backends.aer_simulator import AerBackend
 from qiskit_aer.primitives import EstimatorV2 as AerEstimatorV2
-from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from scipy.optimize import minimize
 
-from quantum_pipeline.circuits import HFData
 from quantum_pipeline.configs.constants import (
     FAST_PATH_BACKEND,
     FAST_PATH_MAX_QUBITS,
@@ -24,8 +21,10 @@ from quantum_pipeline.configs.constants import (
 )
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.mappers import JordanWignerMapper
+from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.solvers.optimizer_config import OptimizerConfigFactory
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError, VQESolver
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import STOP_REASON_MAX_EVALUATIONS
 
 # One SCF for the whole module. Nothing downstream mutates what it returns: the qubit operator
@@ -64,18 +63,8 @@ def _backend_config(**overrides):
 
 @pytest.fixture(scope='module')
 def h2_cell():
-    problem = PySCFDriver.from_molecule(H2_STO3G, basis='sto3g').run()
-    mapper = JordanWignerMapper()
-    return SimpleNamespace(
-        qubit_op=mapper.map(problem.second_q_ops()[0]),
-        mapper=mapper,
-        hf_data=HFData(
-            num_particles=problem.num_particles,
-            num_spatial_orbitals=problem.num_spatial_orbitals,
-            reference_energy=problem.reference_energy,
-            nuclear_repulsion_energy=problem.nuclear_repulsion_energy,
-        ),
-    )
+    integrals, hf_data = VQERunner('x.json').provide_hamiltonian(H2_STO3G)
+    return SimpleNamespace(qubit_op=JordanWignerMapper().map(integrals), hf_data=hf_data)
 
 
 @pytest.fixture
@@ -467,7 +456,6 @@ def test_hf_point_gradient_vanishes(h2_cell, backend_config):
         backend_config,
         ansatz_type='ExcitationPreserving',
         hf_data=h2_cell.hf_data,
-        mapper=h2_cell.mapper,
     )
     ansatz = solver._build_ansatz(4)
 

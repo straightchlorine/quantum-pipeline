@@ -3,8 +3,8 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import VQEProcess
 from quantum_pipeline.visual.energy import EnergyPlotter
 from quantum_pipeline.visual.molecule import MoleculePlotter

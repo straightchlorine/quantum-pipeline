@@ -67,19 +67,18 @@ def test_different_seeds_differ():
     assert energies_a != energies_b
 
 
-# qiskit-nature emits Hamiltonian terms in string-hash order, so the mapped operator, and with it
-# every energy's rounding, followed PYTHONHASHSEED until the mapper fixed the order.
+# A sum in another order rounds differently, so every energy would change from process to process.
 _MAPPED_OPERATOR_PROBE = """
 import hashlib
 
-from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
 from quantum_pipeline.mappers import JordanWignerMapper
+from quantum_pipeline.runners.vqe_runner import VQERunner
+from quantum_pipeline.structures.molecule import MoleculeInfo
 
 molecule = MoleculeInfo(symbols=['H', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 0.7414)])
-problem = PySCFDriver.from_molecule(molecule, basis='sto3g').run()
-operator = JordanWignerMapper().map(problem.second_q_ops()[0])
+integrals, _ = VQERunner('x.json').provide_hamiltonian(molecule)
+operator = JordanWignerMapper().map(integrals)
 payload = repr((operator.paulis.to_labels(), operator.coeffs.tolist()))
 print(hashlib.sha256(payload.encode()).hexdigest())
 """

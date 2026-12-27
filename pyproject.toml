@@ -42,7 +42,6 @@ dependencies = [
     # fails with "cannot allocate memory in static TLS block" (CI, Python 3.11)
     # TODO: fix this
     "qiskit-aer>=0.15.1,<0.18",
-    "qiskit-nature>=0.7.2",
     "qiskit-qasm3-import>=0.6.0",
     "pyscf>=2.8.0",
     "qiskit-algorithms>=0.4.0",
@@ -158,7 +157,6 @@ module = [
     "qiskit.*",
     "qiskit_aer.*",
     "qiskit_algorithms.*",
-    "qiskit_nature.*",
     "pyscf.*",
     "kafka.*",
     "pyspark.*",

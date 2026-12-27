@@ -10,6 +10,29 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## Unreleased
+
+### Changed
+
+- Quantum Pipeline no longer uses Qiskit Nature, which is about to be archived
+  ([#139](https://github.com/straightchlorine/quantum-pipeline/issues/139)). PySCF now gives the
+  integrals directly and the pipeline maps them to qubits itself. The energies stay the same. The
+  last digits can differ, so a run with the same seed may take a step more or less than in 3.2.0.
+- Building the qubit Hamiltonian takes much less time: 0.02 s instead of 2.5 s for NH3 with
+  `--freeze-core`.
+- For code that imports the package: `MoleculeInfo` comes from
+  `quantum_pipeline.structures.molecule` and its `units` is a plain string,
+  `VQERunner.provide_hamiltonian` returns integrals instead of a `FermionicOp`, and `VQESolver` has
+  no `mapper` argument.
+
+### Fixed
+
+- `--freeze-core` counts the electrons right for molecules with two or more unpaired electrons.
+  Triplet O2 ran with 8 spin-up and 4 spin-down electrons instead of 7 and 5.
+- `--report` works for molecules without `masses` in the file. The field is optional, but the report
+  stopped with an error.
+
+---
 ## [3.2.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.2.0)
 
 Run the same molecule with longer or shorter bonds. The flag is off by default, and runs

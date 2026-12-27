@@ -5,7 +5,6 @@ from unittest.mock import patch
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import Paragraph, Spacer, Table
@@ -14,6 +13,7 @@ from quantum_pipeline.configs import settings
 from quantum_pipeline.report.configuration import ReportConfiguration
 from quantum_pipeline.report.content_builder import ReportContentBuilder
 from quantum_pipeline.report.report_generator import ReportGenerator
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import VQEProcess
 
 

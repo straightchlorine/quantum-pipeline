@@ -6,12 +6,11 @@ Generates PDF reports with improved modularity and flexibility.
 
 from pathlib import Path
 
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
-
 from quantum_pipeline.configs import settings
 from quantum_pipeline.report.configuration import ReportConfiguration
 from quantum_pipeline.report.content_builder import ReportContentBuilder
 from quantum_pipeline.report.renderer import PDFRenderer
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import VQEProcess
 from quantum_pipeline.utils.logger import get_logger
 

@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from qiskit.circuit import QuantumCircuit
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
+
+from quantum_pipeline.structures.molecule import MoleculeInfo
 
 
 @dataclass

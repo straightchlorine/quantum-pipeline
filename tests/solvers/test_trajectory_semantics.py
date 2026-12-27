@@ -13,14 +13,13 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 from qiskit.quantum_info import SparsePauliOp
-from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from scipy.optimize import OptimizeResult, minimize, rosen, rosen_der
 
-from quantum_pipeline.circuits import HFData
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.mappers import JordanWignerMapper
+from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.solvers.vqe_solver import VQESolver
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import (
     ITERATION_KIND_EVALUATION,
     ITERATION_KIND_STEP,
@@ -55,17 +54,8 @@ def _backend_config(simulation_method: str = 'statevector', min_num_qubits: int 
 
 @pytest.fixture(scope='module')
 def h2_cell():
-    problem = PySCFDriver.from_molecule(H2_STO3G, basis='sto3g').run()
-    mapper = JordanWignerMapper()
-    return {
-        'qubit_op': mapper.map(problem.second_q_ops()[0]),
-        'hf_data': HFData(
-            num_particles=problem.num_particles,
-            num_spatial_orbitals=problem.num_spatial_orbitals,
-            reference_energy=problem.reference_energy,
-            nuclear_repulsion_energy=problem.nuclear_repulsion_energy,
-        ),
-    }
+    integrals, hf_data = VQERunner('x.json').provide_hamiltonian(H2_STO3G)
+    return {'qubit_op': JordanWignerMapper().map(integrals), 'hf_data': hf_data}
 
 
 def _h2_solver(h2_cell, **overrides: Any) -> VQESolver:

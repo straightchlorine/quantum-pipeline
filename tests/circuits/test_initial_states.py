@@ -4,7 +4,6 @@ import pytest
 from qiskit.quantum_info import Statevector
 
 from quantum_pipeline.circuits import HFData, build_hf_initial_state
-from quantum_pipeline.mappers import JordanWignerMapper
 
 
 @pytest.mark.parametrize(
@@ -19,7 +18,7 @@ from quantum_pipeline.mappers import JordanWignerMapper
 def test_lowest_orbitals_of_each_spin_are_occupied(num_particles, num_spatial_orbitals, occupied):
     hf_data = HFData(num_particles=num_particles, num_spatial_orbitals=num_spatial_orbitals)
 
-    circuit = build_hf_initial_state(hf_data, JordanWignerMapper())
+    circuit = build_hf_initial_state(hf_data)
 
     assert circuit.num_qubits == 2 * num_spatial_orbitals
     # one basis state with probability 1; its bit string is read from the right

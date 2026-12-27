@@ -22,7 +22,6 @@ from quantum_pipeline.configs.constants import (
 )
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
-from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.solvers.vqe_solver import MaxFunctionEvalsReachedError, VQESolver
 from quantum_pipeline.structures.vqe_observation import (
     STOP_REASON_CONVERGED,
@@ -129,9 +128,7 @@ class TestAnsatz:
         assert "Unknown ansatz_type 'Unknown'" in caplog.text
 
     def test_excitation_preserving_never_changes_the_electron_count(self, make_solver):
-        solver = make_solver(
-            ansatz_type='ExcitationPreserving', hf_data=H2_LIKE, mapper=JordanWignerMapper()
-        )
+        solver = make_solver(ansatz_type='ExcitationPreserving', hf_data=H2_LIKE)
         ansatz = solver._build_ansatz(4)
 
         at_zero = Statevector(ansatz.assign_parameters(np.zeros(ansatz.num_parameters)))
@@ -144,9 +141,7 @@ class TestAnsatz:
 
     def test_excitation_preserving_entangles_every_pair(self, make_solver):
         """Gates between neighbours only give orbital rotations, which cannot leave Hartree-Fock."""
-        solver = make_solver(
-            ansatz_type='ExcitationPreserving', hf_data=H2_LIKE, mapper=JordanWignerMapper()
-        )
+        solver = make_solver(ansatz_type='ExcitationPreserving', hf_data=H2_LIKE)
 
         circuit = solver._build_ansatz(4).decompose()
 
@@ -157,14 +152,11 @@ class TestAnsatz:
         }
         assert pairs == {(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)}
 
-    @pytest.mark.parametrize(
-        'missing', [{'hf_data': H2_LIKE}, {'mapper': JordanWignerMapper()}], ids=['mapper', 'data']
-    )
-    def test_excitation_preserving_needs_the_reference_state(self, make_solver, missing):
+    def test_excitation_preserving_needs_the_reference_state(self, make_solver):
         """Without it the circuit stays in the zero-electron sector, a wrong energy and no error."""
-        solver = make_solver(ansatz_type='ExcitationPreserving', **missing)
+        solver = make_solver(ansatz_type='ExcitationPreserving')
 
-        with pytest.raises(ValueError, match='requires hf_data and mapper'):
+        with pytest.raises(ValueError, match='requires hf_data'):
             solver._build_ansatz(4)
 
 
@@ -195,14 +187,13 @@ class TestInitialParameters:
             ansatz_type=ansatz_type,
             init_strategy='hf',
             hf_data=hf_data,
-            mapper=JordanWignerMapper(),
             seed=seed,
         )
         ansatz = solver._build_ansatz(2)
 
         params = solver._compute_initial_parameters(ansatz)
 
-        target = Statevector(build_hf_initial_state(hf_data, JordanWignerMapper()))
+        target = Statevector(build_hf_initial_state(hf_data))
         assert state_fidelity(Statevector(ansatz.assign_parameters(params)), target) > 0.9999
         assert solver.effective_init_strategy == 'hf'
         # repeatable without a seed too: the search then uses seed 0
@@ -210,7 +201,7 @@ class TestInitialParameters:
 
     def test_hartree_fock_search_keeps_the_best_attempt(self, make_solver):
         """No attempt reaches the threshold here, so all of them run and the best one wins."""
-        solver = make_solver(init_strategy='hf', hf_data=H2_LIKE, mapper=JordanWignerMapper())
+        solver = make_solver(init_strategy='hf', hf_data=H2_LIKE)
         attempts = [OptimizeResult(fun=-f, x=np.full(16, f)) for f in (0.3, 0.8, *[0.5] * 8)]
 
         with patch('quantum_pipeline.solvers.vqe_solver.minimize', side_effect=attempts) as search:
@@ -219,18 +210,16 @@ class TestInitialParameters:
         assert search.call_count == 10
         np.testing.assert_array_equal(params, np.full(16, 0.8))
 
-    @pytest.mark.parametrize('missing', [{'hf_data': H2_LIKE}, {'mapper': JordanWignerMapper()}])
-    def test_hartree_fock_search_needs_the_data(self, make_solver, missing):
-        solver = make_solver(init_strategy='hf', **missing)
+    def test_hartree_fock_search_needs_the_data(self, make_solver):
+        solver = make_solver(init_strategy='hf')
 
-        with pytest.raises(ValueError, match='HF data and mapper must be provided'):
+        with pytest.raises(ValueError, match='HF data must be provided'):
             solver._compute_hf_initial_parameters(solver._build_ansatz(4))
 
-    @pytest.mark.parametrize('missing', [{'hf_data': H2_LIKE}, {'mapper': JordanWignerMapper()}])
     def test_hartree_fock_start_without_the_data_is_random_and_recorded_so(
-        self, make_solver, caplog, missing
+        self, make_solver, caplog
     ):
-        solver = make_solver(init_strategy='hf', **missing)
+        solver = make_solver(init_strategy='hf')
 
         with caplog.at_level(logging.WARNING):
             params = self._start(solver)
@@ -249,7 +238,6 @@ class TestInitialParameters:
                 ansatz_type='ExcitationPreserving',
                 init_strategy=init_strategy,
                 hf_data=H2_LIKE,
-                mapper=JordanWignerMapper(),
                 seed=seed,
             )
 

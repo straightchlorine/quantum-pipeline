@@ -10,13 +10,13 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from qiskit.circuit.library import efficient_su2
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from reportlab import rl_config
 
 from quantum_pipeline.configs import settings
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
 from quantum_pipeline.configs.module.security import SecurityConfig
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import (
     VQEDecoratedResult,
     VQEInitialData,

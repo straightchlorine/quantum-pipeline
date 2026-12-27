@@ -4,12 +4,11 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from pyscf import lib as pyscf_lib
-from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
-from qiskit_nature.second_q.transformers import FreezeCoreTransformer
+from pyscf import mcscf
 
 from quantum_pipeline.circuits import HFData
 from quantum_pipeline.configs.defaults import DEFAULTS
@@ -17,6 +16,11 @@ from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
 from quantum_pipeline.drivers.basis_sets import validate_basis_set
 from quantum_pipeline.drivers.geometry import scale_geometry
+from quantum_pipeline.drivers.hartree_fock import (
+    active_integrals,
+    count_core_orbitals,
+    run_hartree_fock,
+)
 from quantum_pipeline.drivers.molecule_loader import load_molecule, load_molecule_names
 from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.monitoring import get_performance_monitor
@@ -32,10 +36,8 @@ from quantum_pipeline.utils.timer import Timer
 from quantum_pipeline.visual.ansatz import AnsatzViewer
 
 if TYPE_CHECKING:
-    from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
-    from qiskit_nature.second_q.operators import FermionicOp
-    from qiskit_nature.second_q.problems import ElectronicStructureProblem
-
+    from quantum_pipeline.drivers.hartree_fock import ElectronicIntegrals
+    from quantum_pipeline.structures.molecule import MoleculeInfo
     from quantum_pipeline.structures.vqe_observation import VQEResult
 
 # Local dead-letter directory for results that failed to reach Kafka.
@@ -220,84 +222,64 @@ class VQERunner(Runner):
         validate_basis_set(self.basis_set)
         return molecules
 
-    def provide_hamiltonian(self, molecule: MoleculeInfo) -> tuple[FermionicOp, HFData]:
-        """Return the operator to solve and the Hartree-Fock data that belongs to it.
+    def provide_hamiltonian(self, molecule: MoleculeInfo) -> tuple[ElectronicIntegrals, HFData]:
+        """Return the integrals to solve and the Hartree-Fock data that belongs to them.
 
         With freeze_core both describe the orbitals left after freezing the core.
         """
-        driver = PySCFDriver.from_molecule(molecule, basis=self.basis_set)
         # SCF and integral transforms sum (threaded) in a timing-dependent order, so two builds of
         # one molecule differ in the last bits.
-        # One OpenMP thread, for this call only, fixes this.
+        # One OpenMP thread, for these calls only, fixes this.
         with pyscf_lib.with_omp_threads(1):
-            problem = driver.run()
+            mean_field = run_hartree_fock(molecule, self.basis_set)
 
-        # the driver only logs this, and every number below would come from a wrong starting point
-        if not driver._calc.converged:
-            raise ValueError(
-                f'Hartree-Fock did not converge for {molecule.symbols} in {self.basis_set} '
-                f'at geometry scale {self.geometry_scale}'
-            )
+            # PySCF does not raise, and every number below would come from a wrong starting point
+            if not mean_field.converged:
+                raise ValueError(
+                    f'Hartree-Fock did not converge for {molecule.symbols} in {self.basis_set} '
+                    f'at geometry scale {self.geometry_scale}'
+                )
 
-        core_energy: float | None = None
-        if self.freeze_core:
-            problem = cast(
-                'ElectronicStructureProblem', FreezeCoreTransformer().transform(problem)
-            )
-            # in Qiskit Nature the energy of the frozen core is under the transformer's name,
-            # next to the nuclear repulsion. It is 0.0 for H2, which has no core orbital.
-            core_energy = float(problem.hamiltonian.constants[FreezeCoreTransformer.__name__])
+            num_core = count_core_orbitals(molecule.symbols) if self.freeze_core else 0
+            num_spatial_orbitals = mean_field.mo_coeff.shape[1] - num_core
+            num_electrons = mean_field.mol.nelectron - 2 * num_core
 
-        second_q_op = problem.second_q_ops()[0]
+            # with nothing left to solve the run would return 0.0 Ha as if it were a result;
+            # with fewer electrons than unpaired ones the core was not full
+            if num_spatial_orbitals < 1 or num_electrons < max(1, mean_field.mol.spin):
+                raise ValueError(
+                    f'Active space for {molecule.symbols} is empty with freeze_core='
+                    f'{self.freeze_core}: {num_electrons} electrons in '
+                    f'{num_spatial_orbitals} orbitals'
+                )
 
-        # reading after freezing:
-        # the start state and ExcitationPreserving need the electrons and orbitals that are left
-        num_particles = problem.num_particles
-        num_spatial_orbitals = problem.num_spatial_orbitals
-        if num_particles is None or num_spatial_orbitals is None:
-            raise ValueError(
-                f'PySCF driver returned an incomplete problem for {molecule.symbols}: '
-                f'num_particles={num_particles}, num_spatial_orbitals={num_spatial_orbitals}'
-            )
+            active = mcscf.CASCI(mean_field, num_spatial_orbitals, num_electrons)
+            integrals, constant = active_integrals(active)
 
-        # nothing left to solve the run would return 0.0 Ha as if it were a result.
-        if num_spatial_orbitals < 1 or sum(num_particles) < 1:
-            raise ValueError(
-                f'Active space for {molecule.symbols} is empty with freeze_core='
-                f'{self.freeze_core}: num_particles={num_particles}, '
-                f'num_spatial_orbitals={num_spatial_orbitals}'
-            )
-
+        nuclear_repulsion_energy = float(mean_field.mol.energy_nuc())
         hf_data = HFData(
-            num_particles=num_particles,
+            num_particles=active.nelecas,
             num_spatial_orbitals=num_spatial_orbitals,
-            reference_energy=problem.reference_energy,
-            nuclear_repulsion_energy=problem.nuclear_repulsion_energy,
-            core_energy=core_energy,
+            reference_energy=float(mean_field.e_tot),
+            nuclear_repulsion_energy=nuclear_repulsion_energy,
+            core_energy=constant - nuclear_repulsion_energy if self.freeze_core else None,
         )
         if self.freeze_core:
             self.logger.info(
-                f'Frozen core: {2 * num_spatial_orbitals} qubits and {sum(num_particles)} '
-                'electrons left to solve.'
+                f'Frozen core: {2 * num_spatial_orbitals} qubits and {num_electrons} electrons '
+                'left to solve.'
             )
 
-        # both constants in hamiltonian.constants, not in the FermionicOp.
-        try:
-            self.logger.debug(
-                f'Nuclear repulsion energy: {problem.nuclear_repulsion_energy:.8f} Ha'
-            )
-            self.logger.debug(f'ElectronicEnergy constants: {dict(problem.hamiltonian.constants)}')
-        except Exception as e:
-            self.logger.debug(f'Could not log hamiltonian details: {e}')
+        self.logger.debug(f'Nuclear repulsion energy: {nuclear_repulsion_energy:.8f} Ha')
 
-        return second_q_op, hf_data
+        return integrals, hf_data
 
     def run_vqe(self, molecule: MoleculeInfo, backend_config: BackendConfig) -> VQERunOutput:
         """Prepare and run the VQE algorithm."""
 
         self.logger.info('Generating hamiltonian based on the molecule...')
         with Timer() as t:
-            second_q_op, hf_data = self.provide_hamiltonian(molecule)
+            integrals, hf_data = self.provide_hamiltonian(molecule)
 
         hamiltonian_time = t.elapsed
         hf_reference_energy = hf_data.reference_energy
@@ -307,9 +289,9 @@ class VQERunner(Runner):
 
         mapper = JordanWignerMapper()
 
-        self.logger.info('Mapping fermionic operator to qubits')
+        self.logger.info('Mapping the Hamiltonian to qubits')
         with Timer() as t:
-            qubit_op = mapper.map(second_q_op)
+            qubit_op = mapper.map(integrals)
 
         mapping_time = t.elapsed
         self.logger.info(f'Problem mapped to qubits in {mapping_time:.6f} seconds.')
@@ -334,7 +316,6 @@ class VQERunner(Runner):
                 # 'hf' init needs hf_data; ExcitationPreserving requires it structurally.
                 # Other ansatze never read it.
                 hf_data=hf_data,
-                mapper=mapper,
             )
             result = solver.solve()
 
