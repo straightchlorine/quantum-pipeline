@@ -27,7 +27,6 @@ from quantum_pipeline.configs.constants import (
 )
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
-from quantum_pipeline.mappers.mapper import Mapper
 from quantum_pipeline.solvers.optimizer_config import (
     STEP_LIMIT_COUNTS_CALLS,
     get_optimizer_configuration,
@@ -97,7 +96,6 @@ class VQESolver(Solver):
         seed: int | None = None,
         init_strategy: str = 'random',
         hf_data: HFData | None = None,
-        mapper: Mapper | None = None,
         max_evaluations: int | None = None,
         step_callbacks: Sequence[Callable[[VQEProcess], None]] | None = None,
     ) -> None:
@@ -178,7 +176,6 @@ class VQESolver(Solver):
         self.optimization_level = optimization_level
         self.init_strategy = init_strategy
         self.hf_data = hf_data
-        self.mapper = mapper
         self.effective_init_strategy = init_strategy
 
     def _optimize_circuits(self, ansatz, hamiltonian, backend):
@@ -205,9 +202,8 @@ class VQESolver(Solver):
             An untranspiled Qiskit circuit; `solve` transpiles it for the backend.
 
         Raises:
-            ValueError: If `ansatz_type` is ExcitationPreserving and `hf_data` or
-                `mapper` is missing. Without them the circuit has no Hartree-Fock
-                initial state, starts in the zero-electron sector, and no number of
+            ValueError: If `ansatz_type` is ExcitationPreserving and `hf_data` is
+                missing. Without it the circuit has no Hartree-Fock initial state, starts in the zero-electron sector, and no number of
                 `reps` can reach a state with the right electron count.
 
         `EfficientSU2` and `RealAmplitudes` are generic rotation-plus-CX circuits with
@@ -224,8 +220,7 @@ class VQESolver(Solver):
         That is why it needs the HF state prepended as `initial_state`: it fixes
         the electron count and places them in the lowest orbitals before any gate
         runs - the circuit can never leave that sector.
-        `build_hf_initial_state` builds it with qiskit-nature's `HartreeFock`,
-        which knows the blocked alpha-then-beta orbital ordering of the mapper.
+        `build_hf_initial_state` builds it.
 
         Its initial parameters are a seeded Gaussian jitter around zero, set in
         `_compute_initial_parameters`; the width depends on `init_strategy`. `'hf'` uses
@@ -258,14 +253,14 @@ class VQESolver(Solver):
         typo produces rows labelled with a name that was never run.
         """
         if self.ansatz_type == 'ExcitationPreserving':
-            if self.hf_data is None or self.mapper is None:
+            if self.hf_data is None:
                 raise ValueError(
-                    'ExcitationPreserving requires hf_data and mapper. '
+                    'ExcitationPreserving requires hf_data. '
                     'Without an HF initial state the circuit starts in the 0-electron sector '
                     'and cannot reach the molecular ground state at any reps.'
                 )
 
-            hf_state = build_hf_initial_state(self.hf_data, self.mapper)
+            hf_state = build_hf_initial_state(self.hf_data)
             return ExcitationPreserving(
                 n_qubits, reps=self.ansatz_reps, entanglement='full', initial_state=hf_state
             )
@@ -290,10 +285,10 @@ class VQESolver(Solver):
         This avoids the problem of prepending HF circuit + zero params, where
         the fixed CX gates in both circuits destroy the HF state.
         """
-        if self.hf_data is None or self.mapper is None:
-            raise ValueError('HF data and mapper must be provided for HF parameter computation')
+        if self.hf_data is None:
+            raise ValueError('HF data must be provided for HF parameter computation')
 
-        hf_circuit = build_hf_initial_state(self.hf_data, self.mapper)
+        hf_circuit = build_hf_initial_state(self.hf_data)
         target_sv = Statevector(hf_circuit)
 
         def neg_fidelity(params):
@@ -337,8 +332,8 @@ class VQESolver(Solver):
         - `'hf'` or `'random'` for `ExcitationPreserving`, as requested: HF reference state
           plus a seeded N(0, `EP_HF_INIT_JITTER`) jitter for `'hf'` and N(0,
           `EP_INIT_JITTER`) for `'random'`,
-        - `'random'` when `'hf'` was requested for the other ansatzes but `hf_data` or
-          `mapper` is missing (a warning is logged).
+        - `'random'` when `'hf'` was requested for the other ansatzes but `hf_data` is
+          missing (a warning is logged).
         """
         param_num = ansatz.num_parameters
 
@@ -359,15 +354,14 @@ class VQESolver(Solver):
 
         self.effective_init_strategy = 'random'
         if self.init_strategy == 'hf':
-            if self.hf_data is not None and self.mapper is not None:
+            if self.hf_data is not None:
                 self.logger.info('Computing HF-equivalent initial parameters...')
                 params = self._compute_hf_initial_parameters(ansatz)
                 self.effective_init_strategy = 'hf'
                 return params
 
             self.logger.warning(
-                'HF init strategy requested but no HF data/mapper available, '
-                'falling back to random'
+                'HF init strategy requested but no HF data available, falling back to random'
             )
 
         if self.seed is not None:

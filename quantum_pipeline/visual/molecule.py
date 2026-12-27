@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from mpl_toolkits.mplot3d import Axes3D
 
 from quantum_pipeline.configs import settings
+from quantum_pipeline.drivers.geometry import atom_masses
 from quantum_pipeline.utils.dir import save_plot
 
 
@@ -76,13 +77,13 @@ class MoleculePlotter:
         return self.ATOM_COLORS.get(symbol, self.DEFAULT_COLOR)
 
     def _validate_molecule(
-        self, coords: np.ndarray, symbols: list[str], masses: list[float]
+        self, coords: np.ndarray, symbols: list[str], masses: np.ndarray
     ) -> None:
         """Validate that molecule data is consistent."""
         if len(coords) != len(symbols) or len(coords) != len(masses):
             raise ValueError('Mismatch in the lengths of coordinates, symbols, and masses.')
 
-    def _calculate_atom_sizes(self, masses: list[float], base_size: float = 500) -> list[float]:
+    def _calculate_atom_sizes(self, masses: np.ndarray, base_size: float = 500) -> list[float]:
         """Calculate atom sizes based on masses with appropriate scaling."""
         min_mass = min(masses)
         return list(base_size * (1 + np.log(np.array(masses) / min_mass)))
@@ -118,7 +119,7 @@ class MoleculePlotter:
         """
         coords = np.array(molecule.coords)
         symbols = molecule.symbols
-        masses = molecule.masses
+        masses = atom_masses(molecule)
 
         self._validate_molecule(coords, symbols, masses)
 

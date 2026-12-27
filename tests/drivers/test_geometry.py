@@ -2,10 +2,11 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
 from quantum_pipeline.drivers.geometry import center_of_mass, scale_geometry
+from quantum_pipeline.drivers.hartree_fock import run_hartree_fock
+from quantum_pipeline.structures.molecule import MoleculeInfo
+from tests.molecules import H2
 
 H2O = MoleculeInfo(
     symbols=['O', 'H', 'H'],
@@ -83,8 +84,7 @@ def test_mass_count_mismatch_raises():
 
 
 def test_homonuclear_center_of_mass_is_the_midpoint():
-    h2 = MoleculeInfo(symbols=['H', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 0.7414)])
-    assert np.allclose(center_of_mass(h2), [0.0, 0.0, 0.3707], atol=1e-12)
+    assert np.allclose(center_of_mass(H2), [0.0, 0.0, 0.3707], atol=1e-12)
 
 
 def test_scaled_coords_are_json_lists_of_floats():
@@ -97,12 +97,8 @@ def test_scaled_coords_are_json_lists_of_floats():
 def test_nuclear_repulsion_scales_as_one_over_the_factor(scale):
     # Isotropic dilation multiplies every 1/r_ij by exactly 1/scale; this is the cheapest
     # end-to-end proof that the dilation reached PySCF unmangled.
-    base = PySCFDriver.from_molecule(H2O, basis='sto3g').run().nuclear_repulsion_energy
-    dilated = (
-        PySCFDriver.from_molecule(scale_geometry(H2O, scale), basis='sto3g')
-        .run()
-        .nuclear_repulsion_energy
-    )
+    base = run_hartree_fock(H2O, 'sto3g').mol.energy_nuc()
+    dilated = run_hartree_fock(scale_geometry(H2O, scale), 'sto3g').mol.energy_nuc()
     assert dilated == pytest.approx(base / scale, rel=1e-12)
 
 
@@ -111,8 +107,5 @@ def test_energy_does_not_depend_on_the_dilation_centre():
     # alternatives differ by a rigid translation.
     about_com = scale_geometry(H2O, 1.25)
     about_origin = replace(H2O, coords=[(1.25 * x, 1.25 * y, 1.25 * z) for x, y, z in H2O.coords])
-    energies = [
-        PySCFDriver.from_molecule(m, basis='sto3g').run().reference_energy
-        for m in (about_com, about_origin)
-    ]
+    energies = [run_hartree_fock(m, 'sto3g').e_tot for m in (about_com, about_origin)]
     assert energies[0] == pytest.approx(energies[1], abs=1e-10)

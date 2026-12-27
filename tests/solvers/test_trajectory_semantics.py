@@ -13,13 +13,9 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 from qiskit.quantum_info import SparsePauliOp
-from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 from scipy.optimize import OptimizeResult, minimize, rosen, rosen_der
 
-from quantum_pipeline.circuits import HFData
 from quantum_pipeline.configs.module.backend import BackendConfig
-from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.solvers.vqe_solver import VQESolver
 from quantum_pipeline.structures.vqe_observation import (
     ITERATION_KIND_EVALUATION,
@@ -32,7 +28,6 @@ from quantum_pipeline.structures.vqe_observation import (
     VQEProcess,
 )
 
-H2_STO3G = MoleculeInfo(symbols=['H', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 0.7414)])
 H2_FCI_TOTAL = -1.1372702
 # Seed-4 L-BFGS-B cell, printed once on scipy 1.18.1. Electronic energy and total (plus the
 # 0.7137539936876182 Ha nuclear repulsion); the step and evaluation counts are host-specific.
@@ -53,26 +48,11 @@ def _backend_config(simulation_method: str = 'statevector', min_num_qubits: int 
     )
 
 
-@pytest.fixture(scope='module')
-def h2_cell():
-    problem = PySCFDriver.from_molecule(H2_STO3G, basis='sto3g').run()
-    mapper = JordanWignerMapper()
-    return {
-        'qubit_op': mapper.map(problem.second_q_ops()[0]),
-        'hf_data': HFData(
-            num_particles=problem.num_particles,
-            num_spatial_orbitals=problem.num_spatial_orbitals,
-            reference_energy=problem.reference_energy,
-            nuclear_repulsion_energy=problem.nuclear_repulsion_energy,
-        ),
-    }
-
-
 def _h2_solver(h2_cell, **overrides: Any) -> VQESolver:
     """H2/sto-3g, 4 qubits, 32 parameters, exact expectation values, seed 4 (the cheapest seed
     that escapes the Hartree-Fock trap, see test_fast_path.py)."""
     kwargs: dict[str, Any] = {
-        'qubit_op': h2_cell['qubit_op'],
+        'qubit_op': h2_cell.qubit_op,
         'backend_config': _backend_config(),
         'max_steps': 300,
         'max_evaluations': 30000,
@@ -81,7 +61,7 @@ def _h2_solver(h2_cell, **overrides: Any) -> VQESolver:
         'default_shots': None,
         'optimization_level': 1,
         'seed': 4,
-        'hf_data': h2_cell['hf_data'],
+        'hf_data': h2_cell.hf_data,
     }
     kwargs.update(overrides)
     return VQESolver(**kwargs)

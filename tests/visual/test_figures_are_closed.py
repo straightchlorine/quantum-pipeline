@@ -3,9 +3,11 @@
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
+from qiskit.circuit.library import efficient_su2
 
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import VQEProcess
+from quantum_pipeline.visual.ansatz import AnsatzViewer
 from quantum_pipeline.visual.energy import EnergyPlotter
 from quantum_pipeline.visual.molecule import MoleculePlotter
 from quantum_pipeline.visual.operator import OperatorViewer
@@ -18,6 +20,9 @@ OPERATOR = [('ZZ', 1.0 + 0j)]
 @pytest.mark.parametrize(
     'draw',
     [
+        pytest.param(
+            lambda: AnsatzViewer(efficient_su2(2, reps=1), ['H', 'H']).save_circuit(), id='ansatz'
+        ),
         pytest.param(lambda: MoleculePlotter().plot_molecule(H2), id='molecule'),
         pytest.param(lambda: EnergyPlotter(RUN, ['H']).plot_convergence(), id='energy'),
         pytest.param(

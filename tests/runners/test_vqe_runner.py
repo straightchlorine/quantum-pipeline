@@ -4,22 +4,25 @@ The chemistry runs for real on H2. For the batch loop only the compute step (`ru
 replaced. Frozen-core energies are in test_frozen_core_chemistry.py."""
 
 import json
+import re
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 from pyscf import lib
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
 from quantum_pipeline.configs import settings
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
+from quantum_pipeline.drivers.hartree_fock import run_hartree_fock
 from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.runners import vqe_runner
 from quantum_pipeline.runners.vqe_runner import VQERunner, VQERunOutput
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError
 from quantum_pipeline.stream.kafka_interface import KafkaProducerError
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import (
     STOP_REASON_MAX_STEPS,
     VQEProcess,
@@ -137,9 +140,9 @@ class TestHamiltonian:
     MOLECULE = MoleculeInfo(symbols=H2['symbols'], coords=H2['coords'])
 
     def test_h2_has_the_known_ground_state(self):
-        operator, hf_data = VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
+        integrals, hf_data = VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
 
-        ground_state = np.linalg.eigvalsh(JordanWignerMapper().map(operator).to_matrix())[0]
+        ground_state = np.linalg.eigvalsh(JordanWignerMapper().map(integrals).to_matrix())[0]
         assert ground_state + hf_data.nuclear_repulsion_energy == pytest.approx(-1.1372702)
         assert hf_data.reference_energy == pytest.approx(-1.1166844)
         assert (hf_data.num_particles, hf_data.num_spatial_orbitals) == ((1, 1), 2)
@@ -158,56 +161,71 @@ class TestHamiltonian:
         with pytest.raises(ValueError, match=r"converge for \['F', 'H'\] in sto3g at .* 3\.0"):
             VQERunner('x.json', geometry_scale=3).provide_hamiltonian(stretched)
 
-    @pytest.fixture
-    def driver(self):
-        with patch.object(vqe_runner.PySCFDriver, 'from_molecule') as from_molecule:
-            problem = from_molecule.return_value.run.return_value
-            problem.num_particles, problem.num_spatial_orbitals = (1, 1), 2
-            yield from_molecule.return_value
-
     @pytest.mark.parametrize(
-        ('particles', 'orbitals', 'message'),
-        [
-            ((0, 0), 2, 'is empty'),
-            ((1, 1), 0, 'is empty'),
-            (None, 2, 'incomplete problem'),
-            ((1, 1), None, 'incomplete problem'),
-        ],
+        ('charge', 'multiplicity', 'electrons'),
+        [(1, 1, 0), (0, 4, 1)],
+        ids=['only-core-electrons', 'unpaired-core-electron'],
     )
-    def test_nothing_to_solve_is_an_error(self, driver, particles, orbitals, message):
+    def test_nothing_to_solve_is_an_error(self, charge, multiplicity, electrons):
         """Without this the run would return 0.0 Ha as if it were a result."""
-        problem = driver.run.return_value
-        problem.num_particles, problem.num_spatial_orbitals = particles, orbitals
+        lithium = MoleculeInfo(['Li'], [[0, 0, 0]], multiplicity, charge)
 
-        with pytest.raises(ValueError, match=message):
-            VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
+        with pytest.raises(ValueError, match=f'is empty .*: {electrons} electrons in 4 orbitals'):
+            VQERunner('x.json', freeze_core=True).provide_hamiltonian(lithium)
 
-    def test_one_electron_in_one_orbital_is_enough(self, driver):
-        problem = driver.run.return_value
-        problem.num_particles, problem.num_spatial_orbitals = (1, 0), 1
+    def test_one_electron_in_one_orbital_is_enough(self):
+        hydrogen = MoleculeInfo(['H'], [[0, 0, 0]], multiplicity=2)
 
-        VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
+        _, hf_data = VQERunner('x.json').provide_hamiltonian(hydrogen)
+
+        assert (hf_data.num_particles, hf_data.num_spatial_orbitals) == ((1, 0), 1)
+        assert hf_data.reference_energy == pytest.approx(-0.4665819)
 
     @pytest.mark.parametrize('fails', [False, True])
-    def test_pyscf_runs_on_one_thread_and_the_count_comes_back(self, driver, fails):
+    def test_pyscf_runs_on_one_thread_and_the_count_comes_back(self, fails):
         """Threaded PySCF sums in a timing-dependent order; the simulation keeps its threads."""
-        seen, problem = [], driver.run.return_value
+        seen = []
 
-        def run():
+        def spy(*args):
             seen.append(lib.num_threads())
             if fails:
                 raise RuntimeError('scf failed')
-            return problem
+            return run_hartree_fock(*args)
 
-        driver.run.side_effect = run
         before = lib.num_threads()
-        try:
+        with (
+            patch.object(vqe_runner, 'run_hartree_fock', spy),
+            pytest.raises(RuntimeError) if fails else nullcontext(),
+        ):
             VQERunner('x.json').provide_hamiltonian(self.MOLECULE)
-        except RuntimeError:
-            assert fails
 
         assert seen == [1]
         assert lib.num_threads() == before
+
+
+def test_a_real_run_keeps_the_energies_to_compare_with(molecule_file, caplog):
+    runner = VQERunner(
+        molecule_file(H2),
+        max_steps=3,
+        optimizer='L-BFGS-B',
+        ansatz_type='ExcitationPreserving',
+        ansatz_reps=2,
+        default_shots=None,
+        seed=1,
+    )
+    with caplog.at_level('INFO'):
+        runner.run()
+
+    (result,) = runner.run_results
+    assert result.hf_energy == pytest.approx(-1.1166844, abs=1e-6)
+    assert result.mp2_energy == pytest.approx(-1.1298552, abs=1e-6)
+    assert result.exact_energy == pytest.approx(-1.1372702, abs=1e-6)
+    # three steps from this start point leave the energy about 18 mHa too high
+    difference = float(re.search(r'Difference to the exact energy: (\S+) mHa', caplog.text)[1])
+    assert difference == pytest.approx(
+        (result.vqe_result.total_energy + 1.1372702) * 1000, abs=2e-3
+    )
+    assert 5 < difference < 50
 
 
 class TestRun:
@@ -336,7 +354,6 @@ class TestRun:
         kwargs = solver.call_args.kwargs
         assert kwargs.pop('qubit_op').num_qubits == 4
         assert kwargs.pop('hf_data').num_particles == (1, 1)
-        assert isinstance(kwargs.pop('mapper'), JordanWignerMapper)
         assert kwargs == {
             'backend_config': runner.backend_config,
             'optimization_level': runner.optimization_level,

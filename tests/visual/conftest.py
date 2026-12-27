@@ -14,6 +14,8 @@ matplotlib.use('Agg')
 @pytest.fixture(autouse=True)
 def plot_dir(tmp_path, monkeypatch):
     for name in (
+        'ANSATZ_PLOT_DIR',
+        'ANSATZ_DECOMPOSED_PLOT_DIR',
         'MOLECULE_PLOT_DIR',
         'OPERATOR_COEFFS_PLOT_DIR',
         'OPERATOR_CPLX_COEFFS_PLOT_DIR',

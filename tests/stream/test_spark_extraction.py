@@ -2,22 +2,12 @@
 
 import json
 import re
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import avro.schema
 import pytest
-
-from quantum_pipeline.stream.serialization.interfaces.vqe import VQEDecoratedResultInterface
-
-# docker/airflow is on the path so `common.*` resolves like it does in the Airflow container
-_AIRFLOW_DIR = Path(__file__).parents[2] / 'docker' / 'airflow'
-sys.path.insert(0, str(_AIRFLOW_DIR))
-sys.path.insert(0, str(_AIRFLOW_DIR / 'scripts'))
-
-from common.raw_schema import RAW_SCHEMA, avro_reader_schema  # noqa: E402
-from quantum_incremental_processing import (  # noqa: E402
+from common.raw_schema import RAW_SCHEMA, avro_reader_schema
+from quantum_incremental_processing import (
     _match_table_types,
     add_metadata_columns,
     get_table_configs,
@@ -26,6 +16,8 @@ from quantum_incremental_processing import (  # noqa: E402
     read_experiments_by_topic,
     transform_quantum_data,
 )
+
+from quantum_pipeline.stream.serialization.interfaces.vqe import VQEDecoratedResultInterface
 
 # the Avro files have int where the raw schema has bigint
 AVRO_SCHEMA = RAW_SCHEMA.replace('bigint', 'int')

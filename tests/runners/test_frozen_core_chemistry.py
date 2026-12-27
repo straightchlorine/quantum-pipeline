@@ -5,18 +5,15 @@ from pathlib import Path
 import pytest
 from pyscf import gto, mcscf, scf
 from qiskit.quantum_info import Statevector
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
 from quantum_pipeline.circuits.initial_states import build_hf_initial_state
 from quantum_pipeline.drivers.molecule_loader import load_molecule
 from quantum_pipeline.mappers.jordan_winger_mapper import JordanWignerMapper
 from quantum_pipeline.runners.vqe_runner import VQERunner
+from quantum_pipeline.structures.molecule import MoleculeInfo
+from tests.molecules import H2
 
 THESIS_MOLECULES = Path(__file__).parents[2] / 'data' / 'molecules.thesis.json'
-
-H2 = MoleculeInfo(
-    symbols=['H', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 0.7414)], charge=0, multiplicity=1
-)
 
 
 def _runner(freeze_core, **kwargs):
@@ -39,7 +36,7 @@ def _runner(freeze_core, **kwargs):
     ],
 )
 def test_frozen_core_qubit_count_and_offset(symbols, coords, charge, full_q, frozen_q, core):
-    """H2 and H3+ have no core orbital, so the transform leaves the count alone."""
+    """H2 and H3+ have no core orbital, so freezing leaves the count alone."""
     molecule = MoleculeInfo(symbols=symbols, coords=coords, charge=charge, multiplicity=1)
     mapper = JordanWignerMapper()
 
@@ -49,13 +46,13 @@ def test_frozen_core_qubit_count_and_offset(symbols, coords, charge, full_q, fro
 
     op_frozen, hf_frozen = _runner(True).provide_hamiltonian(molecule)
     assert mapper.map(op_frozen).num_qubits == frozen_q
-    # 0.0 for H2 and H3+ is an offset that was computed, not an absent transform.
+    # 0.0 for H2 and H3+ is an offset that was computed, not a core that was not frozen.
     assert hf_frozen.core_energy is not None
     assert hf_frozen.core_energy == pytest.approx(core, abs=1e-8)
 
-    # Electronic HF on the active space plus both constants is the driver's total HF energy.
+    # Electronic HF on the active space plus both constants is PySCF's total HF energy.
     e_hf_electronic = (
-        Statevector(build_hf_initial_state(hf_frozen, mapper))
+        Statevector(build_hf_initial_state(hf_frozen))
         .expectation_value(mapper.map(op_frozen))
         .real
     )
@@ -77,6 +74,15 @@ def test_active_space_qubit_tier(index, full_q, frozen_q):
 
     assert mapper.map(_runner(False).provide_hamiltonian(molecule)[0]).num_qubits == full_q
     assert mapper.map(_runner(True).provide_hamiltonian(molecule)[0]).num_qubits == frozen_q
+
+
+def test_two_unpaired_electrons_stay_unpaired():
+    """Freezing both 1s orbitals of triplet O2 takes two electrons of each spin."""
+    oxygen = MoleculeInfo(['O', 'O'], [[0.0, 0.0, 0.0], [0.0, 0.0, 1.2075]], multiplicity=3)
+
+    _, hf_data = _runner(True).provide_hamiltonian(oxygen)
+
+    assert (hf_data.num_particles, hf_data.num_spatial_orbitals) == ((7, 5), 8)
 
 
 def test_h2_energies_identical_with_and_without_freeze_core():

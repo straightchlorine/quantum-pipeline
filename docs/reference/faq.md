@@ -272,7 +272,8 @@ it. Where another page owns the detail, the answer links to it.
     [reference table](../scientific/benchmarking.md#molecules-and-reference-energies));
     a run that stopped on the Hartree-Fock energy; and a wrong electron-number
     sector, where an energy below the exact value is a fault, not a success.
-    Compare the final energy with the Hartree-Fock energy first, and see
+    Every run logs the exact energy of your basis set and the difference to it, unless the molecule
+    is too large. Compare with those first, and see
     [Incorrect Energy Values](troubleshooting.md#incorrect-energy-values).
 
 For issues not covered here, see the [Troubleshooting](troubleshooting.md) guide or

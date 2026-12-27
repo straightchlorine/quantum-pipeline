@@ -1,7 +1,6 @@
 import json
 
 import pytest
-from qiskit_nature.units import DistanceUnit
 
 from quantum_pipeline.drivers.molecule_loader import load_molecule, load_molecule_names
 
@@ -36,14 +35,14 @@ def test_every_field_of_every_molecule_is_read(molecule_file):
     assert first.symbols == ['H', 'Cl']
     assert first.coords == [[0, 0, 0], [0, 0, 2.4]]
     assert (first.multiplicity, first.charge) == (2, 1)
-    assert first.units == DistanceUnit.BOHR
+    assert first.units == 'bohr'
     assert first.masses == [1.008, 35.45]
 
     # only symbols and coords are required
     assert second.symbols == ['O']
     assert second.coords == [[1, 2, 3]]
     assert (second.multiplicity, second.charge) == (1, 0)
-    assert second.units == DistanceUnit.ANGSTROM
+    assert second.units == 'angstrom'
     assert second.masses is None
 
 

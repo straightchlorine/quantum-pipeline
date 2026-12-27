@@ -10,6 +10,43 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## [3.3.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.3.0)
+
+Every run now says how far it is from the exact energy, and the pipeline no longer depends on
+Qiskit Nature. Commands work as before; read the breaking changes if your own code imports the
+package.
+
+### Breaking changes
+
+- **Python API.** `MoleculeInfo` comes from `quantum_pipeline.structures.molecule` and its `units`
+  is a plain string. `VQERunner.provide_hamiltonian` returns integrals instead of a `FermionicOp`.
+  `VQESolver` has no `mapper` argument.
+
+### New
+
+- The log shows the exact energy of the molecule in your basis set, and the difference to it after
+  the run. Results in Python also carry `hf_energy`, `mp2_energy` and `exact_energy`, all as total
+  energies. There is no exact energy when the molecule is too large; 20 qubits always work.
+
+### Changed
+
+- Qiskit Nature is gone, because it is about to be archived
+  ([#139](https://github.com/straightchlorine/quantum-pipeline/issues/139)). PySCF gives the
+  integrals and the pipeline maps them to qubits itself. The energies stay the same. The last digits
+  can differ, so a run with the same seed may take a step more or less than in 3.2.0.
+- Building the qubit Hamiltonian takes much less time: 0.02 s instead of 2.5 s for NH3 with
+  `--freeze-core`.
+
+### Fixed
+
+- `--freeze-core` counts the electrons right for molecules with two or more unpaired electrons.
+  Triplet O2 ran with 8 spin-up and 4 spin-down electrons instead of 7 and 5.
+- `--report` works for molecules without `masses` in the file. The field is optional, but the report
+  stopped with an error.
+- `--report` closes the drawings of the ansatz. Before, every molecule of a batch left two of them in
+  memory.
+
+---
 ## [3.2.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.2.0)
 
 Run the same molecule with longer or shorter bonds. The flag is off by default, and runs

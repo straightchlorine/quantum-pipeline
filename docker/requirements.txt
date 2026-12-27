@@ -1290,9 +1290,6 @@ qiskit-mitigation==0.3.0; python_version >= "3.12" \
     --hash=sha256:9f0e452f36610788782a0e8a2a657baa71c3b8ac1aa3d8b3158cbee24ffe590e \
     --hash=sha256:a5529b8b6c0410d6054b5f8921f5cc5fc038ebfa0b471336f77759d093c42f85 \
     --hash=sha256:d9009337b49d2a5c9ff2ab8dc21b2a6d98f0aa91e107c1b7c8c3a534d68ee6cd
-qiskit-nature==0.8.0; python_version >= "3.12" \
-    --hash=sha256:de3c375600b9583450f5d4cd5c9d2cc58cf45c7b8f446cd3be2aa12fe4f37d8d \
-    --hash=sha256:f219dc19c91109edb39575bd6de1dea7d3be088be831057740b94648143e0f8a
 qiskit-qasm3-import==0.6.0; python_version >= "3.12" \
     --hash=sha256:2109b65a6859bec4a51e7b61bd525365f298f67f19b3952bf602423c6d21d697 \
     --hash=sha256:6b763ee58538b33eaf5aaa8126b687f3c03f26c4d28e6a4f04f9be24a6b184ff

@@ -5,7 +5,7 @@
 groups = ["default", "build", "dev", "docs", "ml"]
 strategy = ["inherit_metadata"]
 lock_version = "4.6.0"
-content_hash = "sha256:e77e84f186ec572151515297ad3bfe631a07cada3264a474d462deaaad1b257f"
+content_hash = "sha256:119806ef9ba3c541a856ca9c694dfde186f01d55417e564ed986969ecceafc18"
 
 [[metadata.targets]]
 requires_python = ">=3.12"
@@ -5159,28 +5159,6 @@ files = [
     {file = "qiskit_mitigation-0.3.0-cp311-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:9f0e452f36610788782a0e8a2a657baa71c3b8ac1aa3d8b3158cbee24ffe590e"},
     {file = "qiskit_mitigation-0.3.0-cp311-abi3-win_amd64.whl", hash = "sha256:a5529b8b6c0410d6054b5f8921f5cc5fc038ebfa0b471336f77759d093c42f85"},
     {file = "qiskit_mitigation-0.3.0.tar.gz", hash = "sha256:d9009337b49d2a5c9ff2ab8dc21b2a6d98f0aa91e107c1b7c8c3a534d68ee6cd"},
-]
-
-[[package]]
-name = "qiskit-nature"
-version = "0.8.0"
-requires_python = ">=3.10"
-summary = "Qiskit Nature: A library of quantum computing chemistry/physics experiments"
-groups = ["default"]
-marker = "python_version >= \"3.12\""
-dependencies = [
-    "h5py",
-    "numpy>=2",
-    "qiskit-algorithms>=0.4.0",
-    "qiskit<3.0,>=1.4",
-    "rustworkx>=0.12",
-    "scipy>=1.4",
-    "setuptools>=40.1.0",
-    "sympy",
-]
-files = [
-    {file = "qiskit_nature-0.8.0-py3-none-any.whl", hash = "sha256:f219dc19c91109edb39575bd6de1dea7d3be088be831057740b94648143e0f8a"},
-    {file = "qiskit_nature-0.8.0.tar.gz", hash = "sha256:de3c375600b9583450f5d4cd5c9d2cc58cf45c7b8f446cd3be2aa12fe4f37d8d"},
 ]
 
 [[package]]

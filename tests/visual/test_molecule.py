@@ -1,10 +1,12 @@
 """Tests for the 3D molecule plot."""
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from matplotlib.colors import to_rgba
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
 
+from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.visual.molecule import MoleculePlotter
 
 WATER = MoleculeInfo(
@@ -52,6 +54,18 @@ def test_lengths_that_do_not_match_are_rejected(symbols, masses):
 
     with pytest.raises(ValueError, match='Mismatch'):
         MoleculePlotter().plot_molecule(molecule)
+
+
+def test_masses_are_optional(plot_dir):
+    """A molecule file may leave them out; the atoms get their standard masses."""
+    plotter = MoleculePlotter()
+
+    plotter.plot_molecule(replace(WATER, masses=None))
+
+    oxygen, hydrogen = plotter.ax.collections
+    # hydrogen is the lightest atom, and oxygen is 15.87 times heavier
+    assert hydrogen.get_sizes()[0] == pytest.approx(500)
+    assert oxygen.get_sizes()[0] == pytest.approx(500 * (1 + np.log(15.8731)), rel=1e-4)
 
 
 def test_plot_shows_every_atom_and_is_saved(plot_dir):

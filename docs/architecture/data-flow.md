@@ -64,8 +64,8 @@ per-container unit the `vqe_batch_generation` batch job fans out (see
 runs four phases:
 
 1. **Molecule loading** - parse JSON, validate fields, create `MoleculeInfo`
-2. **Hamiltonian construction** - PySCF orbital calculation building the second-quantized operator (timed as `hamiltonian_time`)
-3. **Jordan-Wigner mapping** - map the fermionic operator to a qubit operator (timed separately as `mapping_time`)
+2. **Hamiltonian construction** - PySCF runs Hartree-Fock and gives the one- and two-electron integrals of the orbitals that are left to solve (timed as `hamiltonian_time`)
+3. **Jordan-Wigner mapping** - turn the integrals into a qubit operator (timed separately as `mapping_time`)
 4. **VQE optimisation** - `VQESolver.solve()` builds the ansatz and initial parameters (random or HF), then runs `scipy.optimize.minimize` (on a statevector with analytic gradients, or with `EstimatorV2` on the Aer and IBM paths), recording the energy and parameters of every evaluation, and one row per optimiser step
 
 Each molecule produces a `VQEResult` wrapped in a `VQEDecoratedResult` with timing and metadata.
@@ -239,7 +239,7 @@ sequenceDiagram
 
     User->>CLI: Submit H2 simulation
     CLI->>CLI: load_molecules()
-    CLI->>CLI: PySCFDriver + JordanWignerMapper
+    CLI->>CLI: Hartree-Fock (PySCF) + JordanWignerMapper
     CLI->>CLI: VQESolver.solve()
 
     CLI->>Registry: Register/fetch schema

@@ -7,8 +7,7 @@ used in quantum simulations.
 
 import json
 
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
-from qiskit_nature.units import DistanceUnit
+from quantum_pipeline.structures.molecule import MoleculeInfo
 
 
 def validate_molecule_data(data: list):
@@ -45,7 +44,7 @@ def load_molecule(file_path: str) -> list[MoleculeInfo]:
                 coords=mol['coords'],
                 multiplicity=mol.get('multiplicity', 1),
                 charge=mol.get('charge', 0),
-                units=DistanceUnit[mol.get('units', 'angstrom').upper()],
+                units=mol.get('units', 'angstrom'),
                 masses=mol.get('masses', None),
             )
             for mol in data

@@ -32,16 +32,14 @@ from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
 from qiskit_aer import AerSimulator
 from qiskit_aer.primitives import EstimatorV2 as AerEstimatorV2
 from qiskit_algorithms.gradients import ReverseEstimatorGradient
-from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
-from qiskit_nature.second_q.problems import ElectronicStructureProblem
-from qiskit_nature.second_q.transformers import FreezeCoreTransformer
 
 from quantum_pipeline import __version__
 from quantum_pipeline.circuits import HFData, build_hf_initial_state
 from quantum_pipeline.configs.constants import EP_INIT_JITTER
 from quantum_pipeline.drivers.molecule_loader import load_molecule, load_molecule_names
 from quantum_pipeline.mappers import JordanWignerMapper
+from quantum_pipeline.runners.vqe_runner import VQERunner
+from quantum_pipeline.structures.molecule import MoleculeInfo
 
 # Qubit count after core freezing and mapping, keyed by (molecule, freeze core).
 # build_problem checks the count.
@@ -92,15 +90,13 @@ def energy_and_grad(ansatz: QuantumCircuit, qop: SparsePauliOp, x: np.ndarray) -
 
 def build_problem(
     name: str, freeze: bool, expected_qubits: int, molecules: dict[str, MoleculeInfo]
-) -> tuple[ElectronicStructureProblem, JordanWignerMapper, SparsePauliOp]:
-    problem = PySCFDriver.from_molecule(molecules[name], basis='sto3g').run()
-    if freeze:
-        problem = FreezeCoreTransformer().transform(problem)
-    mapper = JordanWignerMapper()
-    qop = mapper.map(problem.second_q_ops()[0])
+) -> tuple[HFData, SparsePauliOp]:
+    runner = VQERunner(MOLECULES_JSON, freeze_core=freeze)
+    integrals, hf_data = runner.provide_hamiltonian(molecules[name])
+    qop = JordanWignerMapper().map(integrals)
     if qop.num_qubits != expected_qubits:
         raise RuntimeError(f'{name}: expected {expected_qubits} qubits, got {qop.num_qubits}')
-    return problem, mapper, qop
+    return hf_data, qop
 
 
 def time_aer(ansatz: QuantumCircuit, qop: SparsePauliOp, x: np.ndarray) -> float:
@@ -154,7 +150,7 @@ def measure_tier(
     molecules: dict[str, MoleculeInfo],
     meta: dict[str, Any],
 ) -> dict[str, Any]:
-    problem, mapper, qop = build_problem(name, freeze, expected_qubits, molecules)
+    hf_data, qop = build_problem(name, freeze, expected_qubits, molecules)
 
     ansatz = EfficientSU2(qop.num_qubits, reps=ANSATZ_REPS)
 
@@ -169,13 +165,7 @@ def measure_tier(
 
     # ExcitationPreserving as built in VQESolver._build_ansatz.
     # XX+YY gates are translated before differentiation, so one call costs more than for EfficientSU2.
-    hf_circuit = build_hf_initial_state(
-        HFData(
-            num_particles=problem.num_particles,
-            num_spatial_orbitals=problem.num_spatial_orbitals,
-        ),
-        mapper,
-    )
+    hf_circuit = build_hf_initial_state(hf_data)
     ep_ansatz = ExcitationPreserving(
         qop.num_qubits, reps=ANSATZ_REPS, entanglement='full', initial_state=hf_circuit
     )

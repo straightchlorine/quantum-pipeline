@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from qiskit.circuit import QuantumCircuit
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
+
+from quantum_pipeline.structures.molecule import MoleculeInfo
 
 
 @dataclass
@@ -129,6 +130,11 @@ class VQEDecoratedResult:
     molecule_id: int
     # Bond-stretch factor already applied to molecule.coords; 1.0 = the data file's geometry.
     geometry_scale: float = 1.0
+    # Total energies in Ha to compare the result with, for the orbitals the run solved.
+    # exact_energy is None when the problem was too large to solve exactly.
+    hf_energy: float | None = None
+    mp2_energy: float | None = None
+    exact_energy: float | None = None
 
     # performance monitoring data (optional)
     performance_start: dict | None = None

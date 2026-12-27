@@ -12,16 +12,20 @@ import numpy as np
 from pyscf.data.elements import MASSES, charge
 
 if TYPE_CHECKING:
-    from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
+    from quantum_pipeline.structures.molecule import MoleculeInfo
+
+
+def atom_masses(molecule: MoleculeInfo) -> np.ndarray:
+    """The masses given with the molecule, or the standard atomic masses."""
+    if molecule.masses is not None:
+        return np.asarray(molecule.masses, dtype=float)
+
+    return np.array([MASSES[charge(symbol)] for symbol in molecule.symbols], dtype=float)
 
 
 def center_of_mass(molecule: MoleculeInfo) -> np.ndarray:
     """Mass-weighted centroid, in the molecule's own distance unit."""
-    masses = (
-        np.asarray(molecule.masses, dtype=float)
-        if molecule.masses is not None
-        else np.array([MASSES[charge(symbol)] for symbol in molecule.symbols], dtype=float)
-    )
+    masses = atom_masses(molecule)
 
     coords = np.asarray(molecule.coords, dtype=float)
     if masses.shape[0] != coords.shape[0]:

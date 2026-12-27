@@ -1,12 +1,17 @@
-"""One local Spark session for all tests that need it."""
+"""One local Spark session for all tests that need it, and the import path of the Spark jobs."""
 
 import os
 import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
+
+# `common` is in docker/airflow and the jobs are in scripts/, as in the Airflow container
+AIRFLOW = Path(__file__).parents[2] / 'docker' / 'airflow'
+sys.path[:0] = [str(AIRFLOW / 'scripts'), str(AIRFLOW)]
 
 
 def _java_version() -> int:

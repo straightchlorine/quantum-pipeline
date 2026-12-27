@@ -4,10 +4,12 @@ from itertools import combinations
 import numpy as np
 import pytest
 from pyscf.data.elements import MASSES, charge
-from qiskit_nature.second_q.formats.molecule_info import MoleculeInfo
-from qiskit_nature.units import DistanceUnit
 
+from quantum_pipeline.drivers.geometry import scale_geometry
 from quantum_pipeline.drivers.molecule_loader import load_molecule
+from quantum_pipeline.mappers import JordanWignerMapper
+from quantum_pipeline.runners.vqe_runner import VQERunner
+from quantum_pipeline.structures.molecule import MoleculeInfo
 
 GRID = 'data/molecules.grid.json'
 SPECIES = {'H2', 'H3+', 'LiH', 'BH', 'HF', 'OH-', 'BeH2', 'NH2-', 'H2O', 'NH3', 'BH3'}
@@ -33,7 +35,7 @@ def test_file_has_the_eleven_screened_species():
 def test_every_entry_loads_as_molecule_info():
     molecules = load_molecule(GRID)
     assert len(molecules) == 11
-    assert all(isinstance(m, MoleculeInfo) and m.units == DistanceUnit.ANGSTROM for m in molecules)
+    assert all(isinstance(m, MoleculeInfo) and m.units == 'angstrom' for m in molecules)
 
 
 def test_origin_convention_holds_per_row():
@@ -106,15 +108,8 @@ def test_equilibrium_angles_match_the_documented_values():
 @pytest.mark.slow
 @pytest.mark.parametrize('scale', [1.0, 1.25, 1.5])
 def test_every_species_builds_a_hamiltonian_at_each_scale(scale):
-    from qiskit_nature.second_q.drivers.pyscfd.pyscfdriver import PySCFDriver
-    from qiskit_nature.second_q.mappers import JordanWignerMapper
-    from qiskit_nature.second_q.transformers import FreezeCoreTransformer
-
-    from quantum_pipeline.drivers.geometry import scale_geometry
-
     for entry, molecule in zip(_entries(), load_molecule(GRID), strict=True):
-        driver = PySCFDriver.from_molecule(scale_geometry(molecule, scale), basis='sto3g')
-        problem = FreezeCoreTransformer().transform(driver.run())
-        assert driver._calc.converged, entry['name']
-        qubits = JordanWignerMapper().map(problem.hamiltonian.second_q_op()).num_qubits
+        runner = VQERunner('x.json', freeze_core=True, geometry_scale=scale)
+        integrals, _ = runner.provide_hamiltonian(scale_geometry(molecule, scale))
+        qubits = JordanWignerMapper().map(integrals).num_qubits
         assert qubits == entry['expected_qubits'], entry['name']

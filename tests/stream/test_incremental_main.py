@@ -1,16 +1,9 @@
 """Tests for the control flow of quantum_incremental_processing.py (no Spark session needed)."""
 
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-
-_AIRFLOW_DIR = Path(__file__).parent.parent.parent / 'docker' / 'airflow'
-sys.path.insert(0, str(_AIRFLOW_DIR))
-sys.path.insert(0, str(_AIRFLOW_DIR / 'scripts'))
-
-import quantum_incremental_processing as qip  # noqa: E402
+import quantum_incremental_processing as qip
 
 
 def test_main_continues_past_a_topic_without_data(monkeypatch):
