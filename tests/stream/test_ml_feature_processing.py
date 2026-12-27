@@ -4,20 +4,12 @@ The source tables are small frames in memory, as there is no Iceberg here.
 """
 
 import logging
-import sys
 from datetime import date
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-
-_AIRFLOW = Path(__file__).parent.parent.parent / 'docker' / 'airflow'
-# `common` (pipeline_config, spark_factory) lives in docker/airflow; the script itself in scripts/
-sys.path.insert(0, str(_AIRFLOW))
-sys.path.insert(0, str(_AIRFLOW / 'scripts'))
-
-import quantum_ml_feature_processing as mlf  # noqa: E402
+import quantum_ml_feature_processing as mlf
 
 # Columns that describe the whole run and are repeated on every iteration row.
 RUN_LEVEL_LABELS = {

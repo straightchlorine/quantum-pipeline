@@ -6,6 +6,7 @@ import pytest
 from quantum_pipeline.drivers.geometry import center_of_mass, scale_geometry
 from quantum_pipeline.drivers.hartree_fock import run_hartree_fock
 from quantum_pipeline.structures.molecule import MoleculeInfo
+from tests.molecules import H2
 
 H2O = MoleculeInfo(
     symbols=['O', 'H', 'H'],
@@ -83,8 +84,7 @@ def test_mass_count_mismatch_raises():
 
 
 def test_homonuclear_center_of_mass_is_the_midpoint():
-    h2 = MoleculeInfo(symbols=['H', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 0.7414)])
-    assert np.allclose(center_of_mass(h2), [0.0, 0.0, 0.3707], atol=1e-12)
+    assert np.allclose(center_of_mass(H2), [0.0, 0.0, 0.3707], atol=1e-12)
 
 
 def test_scaled_coords_are_json_lists_of_floats():

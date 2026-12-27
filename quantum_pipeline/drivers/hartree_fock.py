@@ -48,8 +48,6 @@ def run_hartree_fock(molecule: MoleculeInfo, basis: str) -> scf.hf.SCF:
         charge=molecule.charge,
         spin=molecule.multiplicity - 1,
         verbose=0,
-        # PySCF would read our own command line otherwise
-        parse_arg=False,
     )
     return scf.RHF(mol).run()
 

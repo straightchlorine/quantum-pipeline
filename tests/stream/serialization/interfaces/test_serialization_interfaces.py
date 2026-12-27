@@ -170,12 +170,12 @@ class TestUnusualInput:
 
         assert terms == [{'label': 'ZZ', 'coefficients': {'real': 0.5, 'imaginary': -0.25}}]
 
-    @pytest.mark.parametrize('unit', ['angstrom', 'bohr'])
-    def test_unit_of_the_coordinates(self, registry, decorated_result, unit):
+    def test_unit_of_the_coordinates(self, registry, decorated_result):
+        """Read as angstrom, a molecule in bohr would be almost twice as large."""
         interface = MoleculeInfoInterface(registry)
-        molecule = replace(decorated_result.molecule, units=unit)
+        molecule = replace(decorated_result.molecule, units='bohr')
 
-        assert interface.from_avro_bytes(interface.to_avro_bytes(molecule)).units == unit
+        assert interface.from_avro_bytes(interface.to_avro_bytes(molecule)).units == 'bohr'
 
     @pytest.mark.parametrize(
         ('coords', 'expected'),

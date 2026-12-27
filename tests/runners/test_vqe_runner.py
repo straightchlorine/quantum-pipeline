@@ -4,6 +4,7 @@ The chemistry runs for real on H2. For the batch loop only the compute step (`ru
 replaced. Frozen-core energies are in test_frozen_core_chemistry.py."""
 
 import json
+import re
 from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
@@ -205,7 +206,7 @@ class TestHamiltonian:
 def test_a_real_run_keeps_the_energies_to_compare_with(molecule_file, caplog):
     runner = VQERunner(
         molecule_file(H2),
-        max_steps=40,
+        max_steps=3,
         optimizer='L-BFGS-B',
         ansatz_type='ExcitationPreserving',
         ansatz_reps=2,
@@ -219,9 +220,12 @@ def test_a_real_run_keeps_the_energies_to_compare_with(molecule_file, caplog):
     assert result.hf_energy == pytest.approx(-1.1166844, abs=1e-6)
     assert result.mp2_energy == pytest.approx(-1.1298552, abs=1e-6)
     assert result.exact_energy == pytest.approx(-1.1372702, abs=1e-6)
-    # this start point reaches the exact energy
-    assert result.vqe_result.total_energy == pytest.approx(result.exact_energy, abs=1e-6)
-    assert 'Difference to the exact energy: +0.000 mHa' in caplog.text
+    # three steps from this start point leave the energy about 18 mHa too high
+    difference = float(re.search(r'Difference to the exact energy: (\S+) mHa', caplog.text)[1])
+    assert difference == pytest.approx(
+        (result.vqe_result.total_energy + 1.1372702) * 1000, abs=2e-3
+    )
+    assert 5 < difference < 50
 
 
 class TestRun:

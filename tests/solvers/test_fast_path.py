@@ -4,7 +4,6 @@ import importlib.util
 import warnings
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -20,16 +19,9 @@ from quantum_pipeline.configs.constants import (
     GRADIENT_OPTIMIZERS,
 )
 from quantum_pipeline.configs.module.backend import BackendConfig
-from quantum_pipeline.mappers import JordanWignerMapper
-from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.solvers.optimizer_config import OptimizerConfigFactory
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError, VQESolver
-from quantum_pipeline.structures.molecule import MoleculeInfo
 from quantum_pipeline.structures.vqe_observation import STOP_REASON_MAX_EVALUATIONS
-
-# One SCF for the whole module. Nothing downstream mutates what it returns: the qubit operator
-# and the HF data are read-only inputs, so module scope cannot leak state between tests.
-H2_STO3G = MoleculeInfo(symbols=['H', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 0.7414)])
 
 # Enough operator for the gate tests. They never build a circuit, and a real SCF would
 # cost 0.2 s to decide a branch that does not depend on it.
@@ -59,12 +51,6 @@ def _backend_config(**overrides):
     }
     fields.update(overrides)
     return BackendConfig(**fields)
-
-
-@pytest.fixture(scope='module')
-def h2_cell():
-    integrals, hf_data = VQERunner('x.json').provide_hamiltonian(H2_STO3G)
-    return SimpleNamespace(qubit_op=JordanWignerMapper().map(integrals), hf_data=hf_data)
 
 
 @pytest.fixture

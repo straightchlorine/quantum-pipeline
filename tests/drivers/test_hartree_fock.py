@@ -1,45 +1,57 @@
 """Hartree-Fock settings that decide which molecule PySCF really solves."""
 
+from dataclasses import replace
+
 import pytest
 
 from quantum_pipeline.drivers.hartree_fock import (
     count_core_orbitals,
-    exact_energy,
     mp2_energy,
     run_hartree_fock,
 )
 from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.structures.molecule import MoleculeInfo
+from tests.molecules import H2, LIH
 
-LIH = MoleculeInfo(['Li', 'H'], [[0, 0, 0], [0, 0, 1.5949]])
 WATER = MoleculeInfo(['O', 'H', 'H'], [[0, 0, 0], [0, 0.757, 0.586], [0, -0.757, 0.586]])
 
 
 @pytest.mark.parametrize(
-    ('symbols', 'expected'),
+    ('last_with_the_smaller_core', 'first_with_the_larger_core', 'closed_shell_electrons'),
     [
-        (['H', 'He'], 0),
-        (['Li'], 1),
-        (['Ne'], 1),
-        (['Na'], 5),
-        (['Cl', 'H'], 5),
-        (['K'], 9),
-        (['Br'], 9),
-        (['I'], 18),
-        (['O', 'O'], 2),
+        ('He', 'Li', 2),
+        ('Ne', 'Na', 10),
+        ('Ar', 'K', 18),
+        ('Kr', 'Rb', 36),
+        ('Xe', 'Cs', 54),
+        ('Rn', 'Fr', 86),
     ],
 )
-def test_core_is_the_closed_shells_below_the_valence_shell(symbols, expected):
-    assert count_core_orbitals(symbols) == expected
+def test_a_period_adds_the_shells_of_the_noble_gas_before_it(
+    last_with_the_smaller_core, first_with_the_larger_core, closed_shell_electrons
+):
+    core = closed_shell_electrons // 2
+
+    assert count_core_orbitals([first_with_the_larger_core]) == core
+    assert count_core_orbitals([last_with_the_smaller_core]) < core
+
+
+def test_core_orbitals_add_up_over_the_atoms():
+    assert count_core_orbitals(['Na', 'Cl', 'O', 'H']) == 5 + 5 + 1
 
 
 def test_bohr_and_angstrom_give_the_same_molecule():
-    angstrom = MoleculeInfo(['H', 'H'], [[0, 0, 0], [0, 0, 0.7414]])
     bohr = MoleculeInfo(['H', 'H'], [[0, 0, 0], [0, 0, 0.7414 / 0.529177210903]], units='Bohr')
 
-    energies = [run_hartree_fock(m, 'sto3g').e_tot for m in (angstrom, bohr)]
+    energies = [run_hartree_fock(m, 'sto3g').e_tot for m in (H2, bohr)]
 
     assert energies == pytest.approx([-1.1166844] * 2, abs=1e-6)
+
+
+def test_an_atom_without_a_position_is_an_error():
+    """Dropping the atom would give the energy of another molecule."""
+    with pytest.raises(ValueError, match='shorter'):
+        run_hartree_fock(MoleculeInfo(['H', 'H', 'He'], [[0, 0, 0], [0, 0, 0.74]]), 'sto3g')
 
 
 @pytest.mark.parametrize(
@@ -90,9 +102,7 @@ def test_exact_energy_of_two_separated_atoms_is_the_sum_of_the_atoms():
 
 def test_exact_energy_does_not_depend_on_the_requested_spin():
     """The circuit is free to reach the singlet of H2, so the triplet is no lower bound."""
-    singlet, triplet = (
-        MoleculeInfo(['H', 'H'], [[0, 0, 0], [0, 0, 0.7414]], multiplicity=m) for m in (1, 3)
-    )
+    singlet, triplet = (replace(H2, multiplicity=m) for m in (1, 3))
 
     assert _exact_total(triplet) == pytest.approx(_exact_total(singlet), abs=1e-9)
     assert _exact_total(singlet) == pytest.approx(-1.1372702, abs=1e-6)
@@ -100,6 +110,4 @@ def test_exact_energy_does_not_depend_on_the_requested_spin():
 
 def test_no_exact_energy_for_a_problem_that_is_too_large():
     """Water in 6-31G: 10 electrons in 26 qubits, 1.7 million determinants."""
-    integrals, hf_data = VQERunner('x.json', '6-31g').provide_hamiltonian(WATER)
-
-    assert exact_energy(integrals, sum(hf_data.num_particles)) is None
+    assert _exact_total(WATER, basis_set='6-31g') is None

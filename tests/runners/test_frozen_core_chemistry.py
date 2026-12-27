@@ -11,12 +11,9 @@ from quantum_pipeline.drivers.molecule_loader import load_molecule
 from quantum_pipeline.mappers.jordan_winger_mapper import JordanWignerMapper
 from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.structures.molecule import MoleculeInfo
+from tests.molecules import H2
 
 THESIS_MOLECULES = Path(__file__).parents[2] / 'data' / 'molecules.thesis.json'
-
-H2 = MoleculeInfo(
-    symbols=['H', 'H'], coords=[(0.0, 0.0, 0.0), (0.0, 0.0, 0.7414)], charge=0, multiplicity=1
-)
 
 
 def _runner(freeze_core, **kwargs):

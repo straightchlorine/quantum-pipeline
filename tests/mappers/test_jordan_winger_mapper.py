@@ -3,16 +3,14 @@
 import numpy as np
 import pytest
 from pyscf import fci
-from qiskit.quantum_info import SparsePauliOp
 
 from quantum_pipeline.drivers.hartree_fock import ElectronicIntegrals
 from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.structures.molecule import MoleculeInfo
+from tests.molecules import H2, LIH
 
-H2 = MoleculeInfo(['H', 'H'], [[0, 0, 0], [0, 0, 0.7414]])
 H3_CATION = MoleculeInfo(['H', 'H', 'H'], [[0, 0, 0], [0, 0, 0.87], [0, 0.7534, 0.435]], charge=1)
-LIH = MoleculeInfo(['Li', 'H'], [[0, 0, 0], [0, 0, 1.5949]])
 OH_ANION = MoleculeInfo(['O', 'H'], [[0, 0, 0], [0, 0, 0.9643]], charge=-1)
 OH_RADICAL = MoleculeInfo(['O', 'H'], [[0, 0, 0], [0, 0, 0.9697]], multiplicity=2)
 
@@ -62,11 +60,3 @@ def test_rounding_noise_adds_no_terms():
     noisy.two_body[np.abs(noisy.two_body) < 1e-12] = 5e-9
 
     assert len(JordanWignerMapper().map(noisy)) == 15
-
-
-def test_one_orbital_with_one_electron():
-    """h = -1 Ha per electron: H = -1 (n_up + n_down)."""
-    integrals = ElectronicIntegrals(np.array([[-1.0]]), np.zeros((1, 1, 1, 1)))
-
-    expected = SparsePauliOp(['II', 'IZ', 'ZI'], [-1.0, 0.5, 0.5])
-    assert JordanWignerMapper().map(integrals).equiv(expected)

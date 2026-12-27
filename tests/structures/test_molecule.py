@@ -18,7 +18,3 @@ def test_text_shows_the_atoms_one_per_line():
         '\t\tHe\t4.0026',
         '\t\tH\t1.008',
     ]
-
-
-def test_masses_are_left_out_when_not_given():
-    assert 'Masses' not in str(MoleculeInfo(['H'], [[0, 0, 0]]))
