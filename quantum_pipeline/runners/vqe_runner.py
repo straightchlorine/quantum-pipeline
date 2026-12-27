@@ -19,6 +19,8 @@ from quantum_pipeline.drivers.geometry import scale_geometry
 from quantum_pipeline.drivers.hartree_fock import (
     active_integrals,
     count_core_orbitals,
+    exact_energy,
+    mp2_energy,
     run_hartree_fock,
 )
 from quantum_pipeline.drivers.molecule_loader import load_molecule, load_molecule_names
@@ -61,6 +63,8 @@ class VQERunOutput(NamedTuple):
     mapping_time: float
     vqe_time: float
     hf_reference_energy: float | None
+    mp2_energy: float | None = None
+    exact_energy: float | None = None
 
 
 class VQERunner(Runner):
@@ -255,6 +259,7 @@ class VQERunner(Runner):
 
             active = mcscf.CASCI(mean_field, num_spatial_orbitals, num_electrons)
             integrals, constant = active_integrals(active)
+            mp2 = mp2_energy(mean_field, num_core)
 
         nuclear_repulsion_energy = float(mean_field.mol.energy_nuc())
         hf_data = HFData(
@@ -263,6 +268,7 @@ class VQERunner(Runner):
             reference_energy=float(mean_field.e_tot),
             nuclear_repulsion_energy=nuclear_repulsion_energy,
             core_energy=constant - nuclear_repulsion_energy if self.freeze_core else None,
+            mp2_energy=mp2,
         )
         if self.freeze_core:
             self.logger.info(
@@ -273,6 +279,20 @@ class VQERunner(Runner):
         self.logger.debug(f'Nuclear repulsion energy: {nuclear_repulsion_energy:.8f} Ha')
 
         return integrals, hf_data
+
+    def _exact_total_energy(self, integrals: ElectronicIntegrals, hf_data: HFData) -> float | None:
+        """The energy a perfect run would report, or None if it cannot be computed."""
+        electronic = exact_energy(integrals, sum(hf_data.num_particles))
+        if electronic is None:
+            self.logger.info(
+                'Exact energy: not available, the problem is too large or did not converge.'
+            )
+            return None
+
+        constants = (hf_data.nuclear_repulsion_energy, hf_data.core_energy)
+        exact = electronic + sum(c for c in constants if c is not None)
+        self.logger.info(f'Exact energy: {exact:.6f} Ha')
+        return exact
 
     def run_vqe(self, molecule: MoleculeInfo, backend_config: BackendConfig) -> VQERunOutput:
         """Prepare and run the VQE algorithm."""
@@ -286,6 +306,9 @@ class VQERunner(Runner):
         self.logger.info(f'Hamiltonian generated in {hamiltonian_time:.6f} seconds.')
         if hf_reference_energy is not None:
             self.logger.info(f'HF reference energy: {hf_reference_energy:.6f} Ha')
+
+        # outside the timer: the run does not need it
+        exact = self._exact_total_energy(integrals, hf_data)
 
         mapper = JordanWignerMapper()
 
@@ -328,6 +351,8 @@ class VQERunner(Runner):
             mapping_time=mapping_time,
             vqe_time=vqe_time,
             hf_reference_energy=hf_reference_energy,
+            mp2_energy=hf_data.mp2_energy,
+            exact_energy=exact,
         )
 
     def _collect_hf_deviation_metrics(
@@ -451,6 +476,9 @@ class VQERunner(Runner):
 
         total_time = run.hamiltonian_time + run.mapping_time + run.vqe_time
         self.logger.info(f'Result provided in {total_time:.6f} seconds.')
+        if run.exact_energy is not None:
+            above = (float(result.total_energy) - run.exact_energy) * _HA_TO_MILLIHARTREE
+            self.logger.info(f'Difference to the exact energy: {above:+.3f} mHa')
 
         self.performance_monitor.set_experiment_context(
             total_time=total_time,
@@ -482,6 +510,9 @@ class VQERunner(Runner):
             basis_set=self.basis_set,
             molecule_id=molecule_id,
             geometry_scale=self.geometry_scale,
+            hf_energy=run.hf_reference_energy,
+            mp2_energy=run.mp2_energy,
+            exact_energy=run.exact_energy,
             hamiltonian_time=np.float64(run.hamiltonian_time),
             mapping_time=np.float64(run.mapping_time),
             vqe_time=np.float64(run.vqe_time),

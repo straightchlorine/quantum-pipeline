@@ -108,6 +108,7 @@ Molecule:
 
 2026-12-22 21:10:31,223 - VQERunner - INFO - Hamiltonian generated in 0.031493 seconds.
 2026-12-22 21:10:31,223 - VQERunner - INFO - HF reference energy: -1.116759 Ha
+2026-12-22 21:10:31,223 - VQERunner - INFO - Exact energy: -1.137284 Ha
 ...
 2026-12-22 21:10:31,242 - VQERunner - INFO - Problem mapped to qubits in 0.018971 seconds.
 2026-12-22 21:10:31,242 - VQERunner - INFO - Running VQE procedure...
@@ -119,11 +120,15 @@ Molecule:
 2026-12-22 21:10:36,262 - VQESolver - INFO -   Total energy (electronic + nuclear repulsion): -1.13728383 Ha
 2026-12-22 21:10:36,262 - VQESolver - INFO -   Nuclear repulsion: 0.71510434 Ha
 ...
+2026-12-22 21:10:36,262 - VQERunner - INFO - Difference to the exact energy: +0.000 mHa
 2026-12-22 21:10:36,262 - VQERunner - INFO -   VQE Total Energy: -1.137284 Ha
 2026-12-22 21:10:36,262 - VQERunner - INFO -   HF Reference:     -1.116759 Ha
 2026-12-22 21:10:36,262 - VQERunner - INFO -   Deviation:        -20.525 mHa
 2026-12-22 21:10:36,262 - VQERunner - INFO -   HF-deviation score: 73.3/100
 ```
+
+The exact energy is the lowest one your basis set allows, so the difference to it says how good the
+result is. Within 1.6 mHa counts as chemical accuracy.
 
 The VQESolver line shows the analytic path: on a local, exact, noiseless run with a gradient
 optimizer and at most 16 qubits, energies and gradients are computed directly on the statevector

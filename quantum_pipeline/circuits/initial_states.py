@@ -26,6 +26,8 @@ class HFData:
     # None - no core was frozen;
     # 0.0 - the molecule has no core orbital to freeze
     core_energy: float | None = None
+    # Total energy in Ha of second-order perturbation theory (MP2), for comparison only.
+    mp2_energy: float | None = None
 
 
 def build_hf_initial_state(hf_data: HFData) -> QuantumCircuit:

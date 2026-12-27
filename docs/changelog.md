@@ -12,18 +12,30 @@ For earlier versions, see the [GitHub releases](https://github.com/straightchlor
 ---
 ## Unreleased
 
+Every run now says how far it is from the exact energy, and the pipeline no longer depends on
+Qiskit Nature. Commands work as before; read the breaking changes if your own code imports the
+package.
+
+### Breaking changes
+
+- **Python API.** `MoleculeInfo` comes from `quantum_pipeline.structures.molecule` and its `units`
+  is a plain string. `VQERunner.provide_hamiltonian` returns integrals instead of a `FermionicOp`.
+  `VQESolver` has no `mapper` argument.
+
+### New
+
+- The log shows the exact energy of the molecule in your basis set, and the difference to it after
+  the run. Results in Python also carry `hf_energy`, `mp2_energy` and `exact_energy`, all as total
+  energies. There is no exact energy when the molecule is too large; 20 qubits always work.
+
 ### Changed
 
-- Quantum Pipeline no longer uses Qiskit Nature, which is about to be archived
-  ([#139](https://github.com/straightchlorine/quantum-pipeline/issues/139)). PySCF now gives the
-  integrals directly and the pipeline maps them to qubits itself. The energies stay the same. The
-  last digits can differ, so a run with the same seed may take a step more or less than in 3.2.0.
+- Qiskit Nature is gone, because it is about to be archived
+  ([#139](https://github.com/straightchlorine/quantum-pipeline/issues/139)). PySCF gives the
+  integrals and the pipeline maps them to qubits itself. The energies stay the same. The last digits
+  can differ, so a run with the same seed may take a step more or less than in 3.2.0.
 - Building the qubit Hamiltonian takes much less time: 0.02 s instead of 2.5 s for NH3 with
   `--freeze-core`.
-- For code that imports the package: `MoleculeInfo` comes from
-  `quantum_pipeline.structures.molecule` and its `units` is a plain string,
-  `VQERunner.provide_hamiltonian` returns integrals instead of a `FermionicOp`, and `VQESolver` has
-  no `mapper` argument.
 
 ### Fixed
 

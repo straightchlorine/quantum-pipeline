@@ -202,6 +202,28 @@ class TestHamiltonian:
         assert lib.num_threads() == before
 
 
+def test_a_real_run_keeps_the_energies_to_compare_with(molecule_file, caplog):
+    runner = VQERunner(
+        molecule_file(H2),
+        max_steps=40,
+        optimizer='L-BFGS-B',
+        ansatz_type='ExcitationPreserving',
+        ansatz_reps=2,
+        default_shots=None,
+        seed=1,
+    )
+    with caplog.at_level('INFO'):
+        runner.run()
+
+    (result,) = runner.run_results
+    assert result.hf_energy == pytest.approx(-1.1166844, abs=1e-6)
+    assert result.mp2_energy == pytest.approx(-1.1298552, abs=1e-6)
+    assert result.exact_energy == pytest.approx(-1.1372702, abs=1e-6)
+    # this start point reaches the exact energy
+    assert result.vqe_result.total_energy == pytest.approx(result.exact_energy, abs=1e-6)
+    assert 'Difference to the exact energy: +0.000 mHa' in caplog.text
+
+
 class TestRun:
     """The batch loop with the compute step replaced."""
 

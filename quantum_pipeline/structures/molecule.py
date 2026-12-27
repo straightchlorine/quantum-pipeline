@@ -20,3 +20,18 @@ class MoleculeInfo:
         self.units = self.units.lower()
         if self.units not in ('angstrom', 'bohr'):
             raise ValueError(f"units must be 'angstrom' or 'bohr', got {self.units!r}")
+
+    def __str__(self) -> str:
+        lines = [
+            'Molecule:',
+            f'\tMultiplicity: {self.multiplicity}',
+            f'\tCharge: {self.charge}',
+            f'\tUnit: {self.units.capitalize()}',
+            '\tGeometry:',
+            *(f'\t\t{s}\t{xyz}' for s, xyz in zip(self.symbols, self.coords, strict=True)),
+        ]
+        if self.masses is not None:
+            lines.append('\tMasses:')
+            lines += [f'\t\t{s}\t{m}' for s, m in zip(self.symbols, self.masses, strict=True)]
+
+        return '\n'.join(lines)

@@ -1,10 +1,11 @@
-"""Hartree-Fock and the integrals of the orbitals that are left to solve, both from PySCF."""
+"""What PySCF gives a run: Hartree-Fock, the integrals left to solve, and the energies to compare with."""
 
 from __future__ import annotations
 
+from math import comb
 from typing import TYPE_CHECKING, NamedTuple
 
-from pyscf import ao2mo, gto, scf
+from pyscf import ao2mo, fci, gto, lib, mp, scf
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -16,6 +17,10 @@ if TYPE_CHECKING:
 
 # (atomic number of a noble gas, orbitals its shell adds to the core of heavier atoms)
 _CORE_SHELLS = ((2, 1), (10, 4), (18, 4), (36, 9), (54, 9), (86, 16))
+
+
+# Size of the largest exact problem: 63504 for 10 electrons in 20 qubits, about a second.
+MAX_DETERMINANTS = 100_000
 
 
 class ElectronicIntegrals(NamedTuple):
@@ -58,3 +63,31 @@ def active_integrals(active: CASCI) -> tuple[ElectronicIntegrals, float]:
     one_body, constant = active.get_h1eff()
     two_body = ao2mo.restore(1, active.get_h2eff(), active.ncas)
     return ElectronicIntegrals(one_body, two_body), float(constant)
+
+
+def mp2_energy(mean_field: scf.hf.SCF, num_core: int) -> float:
+    """Total energy in Ha of second-order perturbation theory, with the same orbitals frozen."""
+    return float(mp.MP2(mean_field, frozen=num_core or None).run().e_tot)
+
+
+def exact_energy(integrals: ElectronicIntegrals, num_electrons: int) -> float | None:
+    """Lowest energy these integrals allow with this many electrons, in Ha.
+
+    Like the energy a run minimises, it leaves out the nuclear repulsion and the frozen core.
+    None when the problem is too large, or when the solver does not converge.
+    """
+    num_orbitals = len(integrals.one_body)
+    # The circuit may flip spins, so the reference is the lowest state of any spin.
+    # Every one of them has a component with the electrons split evenly.
+    down = num_electrons // 2
+    up = num_electrons - down
+
+    if comb(num_orbitals, up) * comb(num_orbitals, down) > MAX_DETERMINANTS:
+        return None
+
+    solver = fci.direct_spin1.FCI()
+    solver.conv_tol = 1e-10
+    with lib.with_omp_threads(1):
+        energy, _ = solver.kernel(*integrals, num_orbitals, (up, down))
+
+    return float(energy) if solver.converged else None
