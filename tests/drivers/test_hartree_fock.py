@@ -2,18 +2,20 @@
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
+from pyscf import fci
 
 from quantum_pipeline.drivers.hartree_fock import (
     count_core_orbitals,
+    exact_energy,
     mp2_energy,
     run_hartree_fock,
 )
+from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.structures.molecule import MoleculeInfo
-from tests.molecules import H2, LIH
-
-WATER = MoleculeInfo(['O', 'H', 'H'], [[0, 0, 0], [0, 0.757, 0.586], [0, -0.757, 0.586]])
+from tests.molecules import H2, LIH, WATER
 
 
 @pytest.mark.parametrize(
@@ -106,6 +108,45 @@ def test_exact_energy_does_not_depend_on_the_requested_spin():
 
     assert _exact_total(triplet) == pytest.approx(_exact_total(singlet), abs=1e-9)
     assert _exact_total(singlet) == pytest.approx(-1.1372702, abs=1e-6)
+
+
+def test_exact_energy_is_the_lowest_state_of_a_stretched_molecule():
+    """BH with one more electron, at 2.5 times its bond length: a solver asked for one state ends
+    above the lowest one."""
+    boron_hydride = MoleculeInfo(['B', 'H'], [[0, 0, 0], [0, 0, 2.5 * 1.2324]])
+    electrons = 5
+    integrals, _ = VQERunner('x.json', freeze_core=True).provide_hamiltonian(boron_hydride)
+
+    matrix = JordanWignerMapper().map(integrals).to_matrix(sparse=True)
+    states = np.arange(matrix.shape[0])
+    in_sector = np.bitwise_count(states) == electrons
+    lowest = np.linalg.eigvalsh(matrix[in_sector][:, in_sector].toarray())[0]
+
+    assert exact_energy(integrals, electrons) == pytest.approx(lowest, abs=1e-8)
+
+
+def test_exact_energy_needs_only_the_lowest_state_to_converge():
+    """BH3 at 2.5 times its bond length: a higher state does not converge, the lowest one does."""
+    r = 2.5 * 1.19
+    borane = MoleculeInfo(
+        ['B', 'H', 'H', 'H'],
+        [[0, 0, 0], [r, 0, 0], [-r / 2, r * 3**0.5 / 2, 0], [-r / 2, -r * 3**0.5 / 2, 0]],
+    )
+
+    assert _exact_total(borane, freeze_core=True) == pytest.approx(-25.5955314, abs=1e-6)
+
+
+def test_no_exact_energy_when_the_solver_does_not_converge(monkeypatch):
+    kernel = fci.direct_spin1.FCI.kernel
+
+    def unconverged(self, *args, **kwargs):
+        found = kernel(self, *args, **kwargs)
+        self.converged = np.zeros(len(np.atleast_1d(found[0])), dtype=bool)
+        return found
+
+    monkeypatch.setattr(fci.direct_spin1.FCI, 'kernel', unconverged)
+
+    assert _exact_total(H2) is None
 
 
 def test_no_exact_energy_for_a_problem_that_is_too_large():

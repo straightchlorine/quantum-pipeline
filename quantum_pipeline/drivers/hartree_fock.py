@@ -5,12 +5,12 @@ from __future__ import annotations
 from math import comb
 from typing import TYPE_CHECKING, NamedTuple
 
+import numpy as np
 from pyscf import ao2mo, fci, gto, lib, mp, scf
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    import numpy as np
     from pyscf.mcscf.casci import CASCI
 
     from quantum_pipeline.structures.molecule import MoleculeInfo
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 _CORE_SHELLS = ((2, 1), (10, 4), (18, 4), (36, 9), (54, 9), (86, 16))
 
 
-# Size of the largest exact problem: 63504 for 10 electrons in 20 qubits, about a second.
+# Size of the largest exact problem. Every molecule of up to 20 qubits fits: at most 63504.
 MAX_DETERMINANTS = 100_000
 
 
@@ -75,17 +75,28 @@ def exact_energy(integrals: ElectronicIntegrals, num_electrons: int) -> float | 
     None when the problem is too large, or when the solver does not converge.
     """
     num_orbitals = len(integrals.one_body)
+
     # The circuit may flip spins, so the reference is the lowest state of any spin.
     # Every one of them has a component with the electrons split evenly.
     down = num_electrons // 2
     up = num_electrons - down
 
-    if comb(num_orbitals, up) * comb(num_orbitals, down) > MAX_DETERMINANTS:
+    determinants = comb(num_orbitals, up) * comb(num_orbitals, down)
+    if determinants > MAX_DETERMINANTS:
         return None
 
     solver = fci.direct_spin1.FCI()
     solver.conv_tol = 1e-10
-    with lib.with_omp_threads(1):
-        energy, _ = solver.kernel(*integrals, num_orbitals, (up, down))
+    solver.max_cycle = 300
 
-    return float(energy) if solver.converged else None
+    # Asked for one state only, the solver can end in an excited one, as for C2 at its normal bond
+    # length.
+    with lib.with_omp_threads(1):
+        energies, _ = solver.kernel(
+            *integrals, num_orbitals, (up, down), nroots=min(4, determinants)
+        )
+
+    # the higher states may stay unconverged
+    lowest = np.argmin(energies)
+    converged = np.atleast_1d(solver.converged)[lowest]
+    return float(np.atleast_1d(energies)[lowest]) if converged else None

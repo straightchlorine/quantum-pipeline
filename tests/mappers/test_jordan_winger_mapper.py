@@ -8,10 +8,8 @@ from quantum_pipeline.drivers.hartree_fock import ElectronicIntegrals
 from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.structures.molecule import MoleculeInfo
-from tests.molecules import H2, LIH
+from tests.molecules import H2, H3_CATION, LIH, OH_ANION
 
-H3_CATION = MoleculeInfo(['H', 'H', 'H'], [[0, 0, 0], [0, 0, 0.87], [0, 0.7534, 0.435]], charge=1)
-OH_ANION = MoleculeInfo(['O', 'H'], [[0, 0, 0], [0, 0, 0.9643]], charge=-1)
 OH_RADICAL = MoleculeInfo(['O', 'H'], [[0, 0, 0], [0, 0, 0.9697]], multiplicity=2)
 
 
