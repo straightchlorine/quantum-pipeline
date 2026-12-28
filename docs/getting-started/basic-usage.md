@@ -274,6 +274,7 @@ runner.run()
 for result in runner.run_results:
     print(f'{result.basis_set}: {result.vqe_result.total_energy:.6f} Ha')
     print(f'  Exact: {result.exact_energy}')  # None when the molecule is too large
+    print(f'  Outcome: {result.outcome_class}')  # None when it is invalid or not known
     print(f'  Evaluations: {len(result.vqe_result.iteration_list)}')
     print(f'  Steps: {result.vqe_result.nit}')
     print(f'  Stop reason: {result.vqe_result.stop_reason}')

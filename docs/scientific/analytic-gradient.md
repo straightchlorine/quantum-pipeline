@@ -14,6 +14,8 @@ angles and returns the energy of the state they prepare. An optimiser step is on
 iteration of the optimiser; the starting point is not a step. Each step of a
 gradient optimiser needs a gradient. The optimiser may also try several step
 lengths before it accepts one (a line search), which adds evaluations.
+`Newton-CG` also needs second derivatives: the pipeline estimates each one it
+asks for from two more evaluations.
 
 Other local runs use Qiskit Aer. The pipeline gets only the energy from it, so
 the gradient has to be estimated separately.
