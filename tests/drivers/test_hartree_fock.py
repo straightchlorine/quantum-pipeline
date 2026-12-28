@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from pyscf import fci
 
+from quantum_pipeline.drivers import hartree_fock
 from quantum_pipeline.drivers.hartree_fock import (
     count_core_orbitals,
     exact_energy,
@@ -125,28 +126,38 @@ def test_exact_energy_is_the_lowest_state_of_a_stretched_molecule():
     assert exact_energy(integrals, electrons) == pytest.approx(lowest, abs=1e-8)
 
 
-def test_exact_energy_needs_only_the_lowest_state_to_converge():
-    """BH3 at 2.5 times its bond length: a higher state does not converge, the lowest one does."""
-    r = 2.5 * 1.19
-    borane = MoleculeInfo(
-        ['B', 'H', 'H', 'H'],
-        [[0, 0, 0], [r, 0, 0], [-r / 2, r * 3**0.5 / 2, 0], [-r / 2, -r * 3**0.5 / 2, 0]],
-    )
-
-    assert _exact_total(borane, freeze_core=True) == pytest.approx(-25.5955314, abs=1e-6)
+@pytest.fixture
+def search(monkeypatch):
+    """The iterative solver, which is otherwise only used above 16 qubits."""
+    monkeypatch.setattr(hartree_fock, 'MAX_DIRECT_DETERMINANTS', 0)
 
 
-def test_no_exact_energy_when_the_solver_does_not_converge(monkeypatch):
+def test_search_reaches_a_lowest_state_of_another_symmetry(search):
+    """LiN at 1.3 Angstrom with one more electron. A search that starts from single determinants ends
+    21 mHa too high. The value is from a full diagonalisation of the qubit Hamiltonian."""
+    lithium_nitride = MoleculeInfo(['Li', 'N'], [[0, 0, 0], [0, 0, 1.3]])
+    integrals, hf_data = VQERunner('x.json', freeze_core=True).provide_hamiltonian(lithium_nitride)
+    electrons = sum(hf_data.num_particles) + 1
+
+    assert exact_energy(integrals, electrons) == pytest.approx(-11.5594675, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ('converged', 'expected'),
+    [([True, False, False, False], -1.1372702), ([False, True, True, True], None)],
+    ids=['only the lowest state', 'all but the lowest state'],
+)
+def test_search_needs_the_lowest_state_to_converge(search, monkeypatch, converged, expected):
     kernel = fci.direct_spin1.FCI.kernel
 
-    def unconverged(self, *args, **kwargs):
+    def partly_converged(self, *args, **kwargs):
         found = kernel(self, *args, **kwargs)
-        self.converged = np.zeros(len(np.atleast_1d(found[0])), dtype=bool)
+        self.converged = np.array(converged)
         return found
 
-    monkeypatch.setattr(fci.direct_spin1.FCI, 'kernel', unconverged)
+    monkeypatch.setattr(fci.direct_spin1.FCI, 'kernel', partly_converged)
 
-    assert _exact_total(H2) is None
+    assert _exact_total(H2) == (expected and pytest.approx(expected, abs=1e-6))
 
 
 def test_no_exact_energy_for_a_problem_that_is_too_large():

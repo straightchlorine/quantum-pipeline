@@ -36,7 +36,8 @@ see below.
 
 - The exact energy could belong to an excited state and be too high. For C2 at its normal bond length
   it was 50 mHa off (STO-3G); strongly stretched molecules had it too. A good result then looked
-  better than exact.
+  better than exact. Up to 16 qubits it now comes from a full diagonalisation, which cannot miss the
+  lowest state. That adds up to about 6 seconds to a run.
 - `Newton-CG` could stop far from the minimum or waste hundreds of evaluations, depending on the
   start point and the processor. For H2 one start ended 125 mHa too high after 969 evaluations; it
   now reaches the exact energy in 107.

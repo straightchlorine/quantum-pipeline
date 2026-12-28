@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from pyscf import ao2mo, fci, gto, lib, mp, scf
+from scipy.linalg import eigh
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -21,6 +22,10 @@ _CORE_SHELLS = ((2, 1), (10, 4), (18, 4), (36, 9), (54, 9), (86, 16))
 
 # Size of the largest exact problem. Every molecule of up to 20 qubits fits: at most 63504.
 MAX_DETERMINANTS = 100_000
+
+# Up to this size every state is taken into account, which cannot miss the lowest one. Every molecule
+# of up to 16 qubits fits: at most 4900, about 6 seconds and 400 MB.
+MAX_DIRECT_DETERMINANTS = 5_000
 
 
 class ElectronicIntegrals(NamedTuple):
@@ -68,6 +73,20 @@ def mp2_energy(mean_field: scf.hf.SCF, num_core: int) -> float:
     return float(mp.MP2(mean_field, frozen=num_core or None).run().e_tot)
 
 
+class _ExactSolver(fci.direct_spin1.FCI):
+    """PySCF's search for the lowest states, from start states that contain every symmetry.
+
+    The search keeps the symmetry of its start states, which are single determinants. When none of
+    them has the symmetry of the lowest state, as for C2 at 1.9 Angstrom, it never finds that state.
+    """
+
+    def get_init_guess(self, *args, **kwargs):
+        # a little of every determinant
+        rng = np.random.default_rng(0)
+        states = super().get_init_guess(*args, **kwargs)
+        return [s + rng.normal(scale=0.01 / np.sqrt(s.size), size=s.shape) for s in states]
+
+
 def exact_energy(integrals: ElectronicIntegrals, num_electrons: int) -> float | None:
     """Lowest energy these integrals allow with this many electrons, in Ha.
 
@@ -85,12 +104,20 @@ def exact_energy(integrals: ElectronicIntegrals, num_electrons: int) -> float | 
     if determinants > MAX_DETERMINANTS:
         return None
 
-    solver = fci.direct_spin1.FCI()
+    if determinants <= MAX_DIRECT_DETERMINANTS:
+        diagonal = fci.direct_spin1.make_hdiag(
+            *integrals, num_orbitals, (up, down), compress=False
+        )
+        _, hamiltonian = fci.direct_spin1.pspace(
+            *integrals, num_orbitals, (up, down), diagonal.ravel(), determinants
+        )
+        return float(eigh(hamiltonian, eigvals_only=True, subset_by_index=[0, 0])[0])
+
+    solver = _ExactSolver()
     solver.conv_tol = 1e-10
     solver.max_cycle = 300
 
-    # Asked for one state only, the solver can end in an excited one, as for C2 at its normal bond
-    # length.
+    # with four states the search needs fewer rounds than with one
     with lib.with_omp_threads(1):
         energies, _ = solver.kernel(
             *integrals, num_orbitals, (up, down), nroots=min(4, determinants)
