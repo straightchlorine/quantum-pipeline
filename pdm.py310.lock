@@ -1230,13 +1230,13 @@ files = [
 
 [[package]]
 name = "pylatexenc"
-version = "2.11"
+version = "2.12"
 summary = "Simple LaTeX parser providing latex-to-unicode and unicode-to-latex conversion"
 groups = ["default"]
 marker = "python_version >= \"3.10\" and python_version < \"3.12\""
 files = [
-    {file = "pylatexenc-2.11-py2.py3-none-any.whl", hash = "sha256:e78e7391d6c104f1ed150e21cfaa58016cdb50aa54406a2eecb793649ffdfdd0"},
-    {file = "pylatexenc-2.11.tar.gz", hash = "sha256:305a072a99ce736246049c9da05841b9d718c0f7ea8888f5f596cf15cb621053"},
+    {file = "pylatexenc-2.12-py2.py3-none-any.whl", hash = "sha256:d2d02ea0104795d2db76fa73188f53bcb9bbdb637e7ab6f76653727e9467104b"},
+    {file = "pylatexenc-2.12.tar.gz", hash = "sha256:f322fd17ae5d24c05be670fd11fa843f94c0e5ee66f71f49aa3446e76cf5989a"},
 ]
 
 [[package]]
@@ -1436,14 +1436,14 @@ files = [
 
 [[package]]
 name = "python-dotenv"
-version = "1.2.4"
+version = "1.2.5"
 requires_python = ">=3.10"
 summary = "Read key-value pairs from a .env file and set them as environment variables"
 groups = ["dev"]
 marker = "python_version >= \"3.10\" and python_version < \"3.12\""
 files = [
-    {file = "python_dotenv-1.2.4-py3-none-any.whl", hash = "sha256:42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc"},
-    {file = "python_dotenv-1.2.4.tar.gz", hash = "sha256:f0d53e69935a851c0dcc78f3ab7aaccd8cabef0b92382b576b824212902873c0"},
+    {file = "python_dotenv-1.2.5-py3-none-any.whl", hash = "sha256:073c49d7fb901a4825ab4a42bb8c4b18e1a13b7b920344888a6f40dc1f9ae300"},
+    {file = "python_dotenv-1.2.5.tar.gz", hash = "sha256:1167a9181eac99aaee333b23145ef2c9c4f616bb079738aa7f4ccd2bbcaac245"},
 ]
 
 [[package]]
@@ -1817,7 +1817,7 @@ files = [
 
 [[package]]
 name = "testcontainers"
-version = "4.15.0"
+version = "4.16.0"
 requires_python = ">=3.10"
 summary = "Python library for throwaway instances of anything that can run in a Docker container"
 groups = ["dev"]
@@ -1830,8 +1830,8 @@ dependencies = [
     "wrapt",
 ]
 files = [
-    {file = "testcontainers-4.15.0-py3-none-any.whl", hash = "sha256:8796c14e76604031ad39cf0ed3b8e9806283a1fbf5270965c2b1c594caa31b74"},
-    {file = "testcontainers-4.15.0.tar.gz", hash = "sha256:085cde086337632e19002719460b7b80bbab2bdd51bb3ea04f77d0de96504706"},
+    {file = "testcontainers-4.16.0-py3-none-any.whl", hash = "sha256:c94137e015d578c87d987286cd1a0d7a77c66f5f172796390fa04fab92cb23c5"},
+    {file = "testcontainers-4.16.0.tar.gz", hash = "sha256:9de5b02fd5267732fcfd07b3ef7aaef88f269cfededf018469979032135c3918"},
 ]
 
 [[package]]
