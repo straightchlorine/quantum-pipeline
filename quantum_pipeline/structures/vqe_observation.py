@@ -135,6 +135,18 @@ class VQEDecoratedResult:
     hf_energy: float | None = None
     mp2_energy: float | None = None
     exact_energy: float | None = None
+    # The circuit at the reported parameters, computed without sampling or noise. None when the state
+    # was not computed.
+    # Total energy in Ha: on an exact run the same as total_energy.
+    state_energy: float | None = None
+    # Mean number of electrons in that state; those in a frozen core are not counted.
+    n_particles_expect: float | None = None
+    # True when that is not the molecule's own number: the energy is then not one of this molecule.
+    sector_drift: bool | None = None
+    # What state_energy means for the molecule; see structures/outcome.py.
+    outcome_class: str | None = None
+    variational_violation: bool | None = None
+    fcr: float | None = None
 
     # performance monitoring data (optional)
     performance_start: dict | None = None

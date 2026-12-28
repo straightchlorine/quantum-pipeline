@@ -30,11 +30,13 @@ SLSQP_DEFAULT_MAXITER = 100
 
 # Newton-CG optimizer defaults
 NEWTON_CG_DEFAULT_MAXITER = 1000
+# Length of the parameter move that estimates the second derivative, in radians
+HESSIAN_PRODUCT_STEP = 1e-5
 
 # trust-constr optimizer defaults
 TRUSTCONSTR_DEFAULT_MAXITER = 1000
 
-# Optimizers capable of using an analytic gradient and need no Hessian.
+# Optimizers that can use an analytic gradient and need no full Hessian.
 # (matrix of second derivatives of the energy with respect to ansatz params)
 #
 # The fast path is the exact statevector run that computes energies and gradients
@@ -52,6 +54,13 @@ GRADIENT_OPTIMIZERS = frozenset(
 # Hamiltonian on every call; at 20 qubits (H2 cc-pVDZ) that passed 11 GiB RSS and was OOM-killed.
 # Larger problems fall back to the Aer exact path, whose statevector is 16 MiB at 20 qubits.
 FAST_PATH_MAX_QUBITS = 16
+
+# Largest circuit whose final state is computed after the run.
+# Time and memory double with every qubit.
+FINAL_STATE_MAX_QUBITS = 20
+
+# A final state this many electrons away from the molecule's own number counts as drifted.
+SECTOR_DRIFT_TOLERANCE = 0.01
 
 # The backend name stored in VQEInitialData.backend for fast-path runs.
 # A fast-path run has no Aer backend object, so it needs a name of its own.

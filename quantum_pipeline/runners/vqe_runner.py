@@ -4,13 +4,14 @@ import json
 import math
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy as np
 from pyscf import lib as pyscf_lib
 from pyscf import mcscf
 
 from quantum_pipeline.circuits import HFData
+from quantum_pipeline.configs.constants import FINAL_STATE_MAX_QUBITS, SECTOR_DRIFT_TOLERANCE
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
 from quantum_pipeline.configs.module.producer import ProducerConfig
@@ -32,6 +33,7 @@ from quantum_pipeline.solvers.optimizer_config import OptimizerConfigFactory
 from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError, VQESolver
 from quantum_pipeline.stream.kafka_interface import KafkaProducerError, VQEKafkaProducer
 from quantum_pipeline.stream.serialization.interfaces.vqe import VQEDecoratedResultInterface
+from quantum_pipeline.structures.outcome import Outcome, judge
 from quantum_pipeline.structures.vqe_observation import VQEDecoratedResult
 from quantum_pipeline.utils.schema_registry import SchemaRegistry
 from quantum_pipeline.utils.timer import Timer
@@ -65,6 +67,9 @@ class VQERunOutput(NamedTuple):
     hf_reference_energy: float | None
     mp2_energy: float | None = None
     exact_energy: float | None = None
+    state_energy: float | None = None
+    n_particles_expect: float | None = None
+    sector_drift: bool | None = None
 
 
 class VQERunner(Runner):
@@ -353,7 +358,56 @@ class VQERunner(Runner):
             hf_reference_energy=hf_reference_energy,
             mp2_energy=hf_data.mp2_energy,
             exact_energy=exact,
+            **self._describe_final_state(solver, result, sum(hf_data.num_particles)),
         )
+
+    def _describe_final_state(
+        self, solver: VQESolver, result: VQEResult, num_electrons: int
+    ) -> dict[str, Any]:
+        """The fields of VQERunOutput about the final state; empty when it was not computed."""
+        try:
+            state = solver.final_state(result)
+        except Exception as e:
+            # the run itself is done and must not be lost
+            self.logger.warning(f'Could not compute the final state: {e}')
+            return {}
+
+        if state is None:
+            self.logger.info(
+                f'Final state: not computed above {FINAL_STATE_MAX_QUBITS} qubits, so no outcome.'
+            )
+            return {}
+
+        energy, electrons = state
+        drifted = abs(electrons - num_electrons) > SECTOR_DRIFT_TOLERANCE
+        if drifted:
+            self.logger.warning(
+                f'The final state has {electrons:.2f} electrons instead of {num_electrons}: '
+                'its energy does not belong to this molecule.'
+            )
+
+        return {
+            'state_energy': energy + float(result.energy_offset),
+            'n_particles_expect': electrons,
+            'sector_drift': drifted,
+        }
+
+    def _log_outcome(self, run: VQERunOutput, outcome: Outcome) -> None:
+        """Log the difference to the exact energy, the noiseless energy and the outcome."""
+        reported = float(run.result.total_energy)
+        if run.exact_energy is not None:
+            above = (reported - run.exact_energy) * _HA_TO_MILLIHARTREE
+            self.logger.info(f'Difference to the exact energy: {above:+.3f} mHa')
+
+        # sampled and noisy runs report another energy than their state has
+        if run.state_energy is not None and abs(run.state_energy - reported) > 1e-6:
+            self.logger.info(f'Energy of the final state without noise: {run.state_energy:.8f} Ha')
+
+        if outcome.variational_violation:
+            self.logger.warning('Outcome: invalid, the final state lies below the exact energy')
+        elif outcome.outcome_class is not None:
+            share = '' if outcome.fcr is None else f', {outcome.fcr:.1%} of the correlation energy'
+            self.logger.info(f'Outcome: {outcome.outcome_class}{share}')
 
     def _collect_hf_deviation_metrics(
         self, molecule_name: str, result: VQEResult, hf_energy: float | None
@@ -476,9 +530,8 @@ class VQERunner(Runner):
 
         total_time = run.hamiltonian_time + run.mapping_time + run.vqe_time
         self.logger.info(f'Result provided in {total_time:.6f} seconds.')
-        if run.exact_energy is not None:
-            above = (float(result.total_energy) - run.exact_energy) * _HA_TO_MILLIHARTREE
-            self.logger.info(f'Difference to the exact energy: {above:+.3f} mHa')
+        outcome = judge(run.state_energy, run.hf_reference_energy, run.exact_energy)
+        self._log_outcome(run, outcome)
 
         self.performance_monitor.set_experiment_context(
             total_time=total_time,
@@ -513,6 +566,10 @@ class VQERunner(Runner):
             hf_energy=run.hf_reference_energy,
             mp2_energy=run.mp2_energy,
             exact_energy=run.exact_energy,
+            state_energy=run.state_energy,
+            n_particles_expect=run.n_particles_expect,
+            sector_drift=run.sector_drift,
+            **outcome._asdict(),
             hamiltonian_time=np.float64(run.hamiltonian_time),
             mapping_time=np.float64(run.mapping_time),
             vqe_time=np.float64(run.vqe_time),
