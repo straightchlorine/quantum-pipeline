@@ -121,6 +121,7 @@ Molecule:
 2026-12-22 21:10:36,262 - VQESolver - INFO -   Nuclear repulsion: 0.71510434 Ha
 ...
 2026-12-22 21:10:36,262 - VQERunner - INFO - Difference to the exact energy: +0.000 mHa
+2026-12-22 21:10:36,262 - VQERunner - INFO - Outcome: success, 100.0% of the correlation energy
 2026-12-22 21:10:36,262 - VQERunner - INFO -   VQE Total Energy: -1.137284 Ha
 2026-12-22 21:10:36,262 - VQERunner - INFO -   HF Reference:     -1.116759 Ha
 2026-12-22 21:10:36,262 - VQERunner - INFO -   Deviation:        -20.525 mHa
@@ -128,7 +129,8 @@ Molecule:
 ```
 
 The exact energy is the lowest one your basis set allows, so the difference to it says how good the
-result is. Within 1.6 mHa counts as chemical accuracy.
+result is. Within 1.6 mHa counts as chemical accuracy, and the outcome is then `success`; the other
+outcomes are in [What a Run Records](../usage/configuration.md#what-a-run-records).
 
 The VQESolver line shows the analytic path: on a local, exact, noiseless run with a gradient
 optimizer and at most 16 qubits, energies and gradients are computed directly on the statevector

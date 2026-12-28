@@ -124,6 +124,27 @@ def test_analytic_gradient_matches_finite_differences(h2_cell, backend_config):
         assert abs(gradient[i] - (plus - minus) / (2 * h)) < 2e-7, i
 
 
+@pytest.mark.parametrize('length', [1, 1e-8])
+def test_hessian_product_matches_energies(h2_cell, backend_config, length):
+    """The second derivative along two directions, from four energies. Near a minimum Newton-CG asks
+    for directions as short as 1e-8, where scipy's own estimate is lost in rounding."""
+    solver = _fast_solver(h2_cell.qubit_op, backend_config, optimizer='Newton-CG')
+    ansatz = solver._build_ansatz(4)
+    x, u, v = np.random.default_rng(1).normal(size=(3, ansatz.num_parameters))
+    h = 1e-3
+
+    def energy(move):
+        return solver._fast_path_objective(x + h * move, ansatz, h2_cell.qubit_op)[0]
+
+    expected = (energy(u + v) - energy(u - v) - energy(v - u) + energy(-u - v)) / (4 * h * h)
+    recorded = len(solver.vqe_process)
+    product = solver._hessian_product(x, length * v, ansatz, h2_cell.qubit_op)
+
+    assert u @ product / length == pytest.approx(expected, rel=1e-3)
+    # both gradients count as evaluations
+    assert len(solver.vqe_process) == recorded + 2
+
+
 def test_h2_sto3g_reaches_fci_total_energy(h2_fast_result):
     """H2/sto-3g at the shipped 0.7414 Angstrom geometry, EfficientSU2 reps=3, seed=4, L-BFGS-B,
     max_steps=300: electronic -1.8510242 Ha and total -1.1372702 Ha to 1e-6, nfev <= 150. Asserts

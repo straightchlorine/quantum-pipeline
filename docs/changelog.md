@@ -10,6 +10,39 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## [3.4.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.4.0)
+
+A run now says what its result is worth: a success, stuck at Hartree-Fock, or not a state of your
+molecule at all. That works up to 20 qubits. Commands stay as they were, and so do the energies a run
+reaches, except with `Newton-CG`. The exact energy is lower for some molecules. Both are fixes,
+see below.
+
+### New
+
+- After a run the pipeline works out the state the circuit ended in, without sampling or noise, and
+  counts its electrons. If the number is wrong, the log warns you: the energy then belongs to your
+  molecule with another charge. With `EfficientSU2` a run can give H3+ an extra electron or take one
+  from OH-. Works up to 20 qubits.
+- The log names the outcome of the run: `success`, `hf_trap`, `above_hf`, `partial` or invalid. See
+  [What a Run Records](usage/configuration.md#what-a-run-records).
+- With `--shots` or `--noise` the log also shows the energy of the final state without noise. The
+  lowest sampled energy is often too low, so the outcome goes by the state.
+- Results in Python have `state_energy`, `n_particles_expect`, `sector_drift`, `outcome_class`,
+  `variational_violation` and `fcr`.
+- `scripts/screen_molecules.py` lists the reference energies of every molecule and geometry scale in
+  a file.
+
+### Fixed
+
+- The exact energy could belong to an excited state and be too high. For C2 at its normal bond length
+  it was 50 mHa off (STO-3G); strongly stretched molecules had it too. A good result then looked
+  better than exact. Up to 16 qubits it now comes from a full diagonalisation, which cannot miss the
+  lowest state. That adds up to about 6 seconds to a run.
+- `Newton-CG` could stop far from the minimum or waste hundreds of evaluations, depending on the
+  start point and the processor. For H2 one start ended 125 mHa too high after 969 evaluations; it
+  now reaches the exact energy in 107.
+
+---
 ## [3.3.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.3.0)
 
 Every run now says how far it is from the exact energy, and the pipeline no longer depends on

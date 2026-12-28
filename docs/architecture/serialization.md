@@ -128,7 +128,7 @@ graph LR
 | `core_energy` | double (nullable) | Energy of the frozen core; null without `--freeze-core` |
 
 The Kafka record leaves out the step rows, the wall time and gradient norm of each
-row, the stop details, and the exact, MP2 and Hartree-Fock energies. See
+row, the stop details, the exact, MP2 and Hartree-Fock energies, the final state and the outcome. See
 [What a Run Records](../usage/configuration.md#what-a-run-records).
 
 ### VQEInitialData

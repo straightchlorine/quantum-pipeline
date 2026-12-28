@@ -349,6 +349,7 @@ class TestRun:
         )
         with patch.object(vqe_runner, 'VQESolver') as solver:
             solver.return_value.solve.return_value = _output().result
+            solver.return_value.final_state.return_value = None
             runner.run()
 
         kwargs = solver.call_args.kwargs

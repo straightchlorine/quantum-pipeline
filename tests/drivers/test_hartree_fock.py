@@ -2,18 +2,21 @@
 
 from dataclasses import replace
 
+import numpy as np
 import pytest
+from pyscf import fci
 
+from quantum_pipeline.drivers import hartree_fock
 from quantum_pipeline.drivers.hartree_fock import (
     count_core_orbitals,
+    exact_energy,
     mp2_energy,
     run_hartree_fock,
 )
+from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.structures.molecule import MoleculeInfo
-from tests.molecules import H2, LIH
-
-WATER = MoleculeInfo(['O', 'H', 'H'], [[0, 0, 0], [0, 0.757, 0.586], [0, -0.757, 0.586]])
+from tests.molecules import H2, LIH, WATER
 
 
 @pytest.mark.parametrize(
@@ -106,6 +109,55 @@ def test_exact_energy_does_not_depend_on_the_requested_spin():
 
     assert _exact_total(triplet) == pytest.approx(_exact_total(singlet), abs=1e-9)
     assert _exact_total(singlet) == pytest.approx(-1.1372702, abs=1e-6)
+
+
+def test_exact_energy_is_the_lowest_state_of_a_stretched_molecule():
+    """BH with one more electron, at 2.5 times its bond length: a solver asked for one state ends
+    above the lowest one."""
+    boron_hydride = MoleculeInfo(['B', 'H'], [[0, 0, 0], [0, 0, 2.5 * 1.2324]])
+    electrons = 5
+    integrals, _ = VQERunner('x.json', freeze_core=True).provide_hamiltonian(boron_hydride)
+
+    matrix = JordanWignerMapper().map(integrals).to_matrix(sparse=True)
+    states = np.arange(matrix.shape[0])
+    in_sector = np.bitwise_count(states) == electrons
+    lowest = np.linalg.eigvalsh(matrix[in_sector][:, in_sector].toarray())[0]
+
+    assert exact_energy(integrals, electrons) == pytest.approx(lowest, abs=1e-8)
+
+
+@pytest.fixture
+def search(monkeypatch):
+    """The iterative solver, which is otherwise only used above 16 qubits."""
+    monkeypatch.setattr(hartree_fock, 'MAX_DIRECT_DETERMINANTS', 0)
+
+
+def test_search_reaches_a_lowest_state_of_another_symmetry(search):
+    """LiN at 1.3 Angstrom with one more electron. A search that starts from single determinants ends
+    21 mHa too high. The value is from a full diagonalisation of the qubit Hamiltonian."""
+    lithium_nitride = MoleculeInfo(['Li', 'N'], [[0, 0, 0], [0, 0, 1.3]])
+    integrals, hf_data = VQERunner('x.json', freeze_core=True).provide_hamiltonian(lithium_nitride)
+    electrons = sum(hf_data.num_particles) + 1
+
+    assert exact_energy(integrals, electrons) == pytest.approx(-11.5594675, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ('converged', 'expected'),
+    [([True, False, False, False], -1.1372702), ([False, True, True, True], None)],
+    ids=['only the lowest state', 'all but the lowest state'],
+)
+def test_search_needs_the_lowest_state_to_converge(search, monkeypatch, converged, expected):
+    kernel = fci.direct_spin1.FCI.kernel
+
+    def partly_converged(self, *args, **kwargs):
+        found = kernel(self, *args, **kwargs)
+        self.converged = np.array(converged)
+        return found
+
+    monkeypatch.setattr(fci.direct_spin1.FCI, 'kernel', partly_converged)
+
+    assert _exact_total(H2) == (expected and pytest.approx(expected, abs=1e-6))
 
 
 def test_no_exact_energy_for_a_problem_that_is_too_large():

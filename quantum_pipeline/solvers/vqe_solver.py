@@ -20,7 +20,9 @@ from quantum_pipeline.configs.constants import (
     EP_INIT_JITTER,
     FAST_PATH_BACKEND,
     FAST_PATH_MAX_QUBITS,
+    FINAL_STATE_MAX_QUBITS,
     GRADIENT_OPTIMIZERS,
+    HESSIAN_PRODUCT_STEP,
     HF_FIDELITY_THRESHOLD,
     HF_PRE_OPT_ATTEMPTS,
     HF_PRE_OPT_MAXITER,
@@ -492,6 +494,27 @@ class VQESolver(Solver):
             minimum_evaluation=minimum_evaluation,
         )
 
+    def final_state(self, result: VQEResult) -> tuple[float, float] | None:
+        """Energy in Ha and number of electrons of the circuit at the reported parameters.
+
+        Computed without sampling or noise, whichever backend ran. The energy leaves out the
+        nuclear repulsion and the frozen core, like `minimum`. Under Jordan-Wigner every electron
+        is a qubit in state 1. None above FINAL_STATE_MAX_QUBITS.
+        """
+        num_qubits = self.qubit_op.num_qubits
+        if num_qubits > FINAL_STATE_MAX_QUBITS:
+            return None
+
+        # built again: the circuit in init_data can be transpiled to more qubits than these
+        circuit = self._build_ansatz(num_qubits).assign_parameters(result.optimal_parameters)
+        state = Statevector(circuit)
+        probabilities = state.probabilities()
+        # shortcut: a mean, so equal parts of one electron more and one less look right; compare the
+        # single electron numbers when a run ever does that
+        electrons = probabilities @ np.bitwise_count(np.arange(probabilities.size))
+
+        return float(state.expectation_value(self.qubit_op).real), float(electrons)
+
     def _enforce_eval_limit(self) -> None:
         """Raise MaxFunctionEvalsReachedError once the evaluation budget is spent.
 
@@ -775,6 +798,20 @@ class VQESolver(Solver):
         )
         return energy, gradient
 
+    def _hessian_product(self, params, direction, ansatz, hamiltonian) -> np.ndarray:
+        """scipy hessp for Newton-CG: the Hessian times `direction`, from two gradients.
+
+        scipy's own estimate moves the parameters by 1.5e-8 times `direction`. Near a minimum the
+        direction is short, so rounding hides the difference: the run then wastes hundreds of
+        evaluations or stops far from the minimum. Here the move always has the same length.
+        """
+        length = np.linalg.norm(direction)
+        move = HESSIAN_PRODUCT_STEP * direction / length
+        _, ahead = self._fast_path_objective(params + move, ansatz, hamiltonian)
+        _, behind = self._fast_path_objective(params - move, ansatz, hamiltonian)
+
+        return np.asarray((ahead - behind) * length / (2 * HESSIAN_PRODUCT_STEP))
+
     def _prepare_circuit(self, backend):
         """Build and transpile the ansatz and Hamiltonian for the given backend.
 
@@ -783,8 +820,6 @@ class VQESolver(Solver):
             initial parameters and the _isa variants are the backend-compatible
             transpiled forms.
         """
-        # via_statevector does not call this method.
-        # Any state bound here for later use must also be bound in via_statevector.
         hamiltonian = self.qubit_op
 
         self.logger.info(f'Initializing the ansatz with {self.ansatz_reps} reps...')
@@ -881,6 +916,8 @@ class VQESolver(Solver):
                     x0,
                     args=minimize_args,
                     jac=analytic,
+                    # Newton-CG runs only on the analytic path
+                    hessp=self._hessian_product if self.optimizer == 'Newton-CG' else None,
                     method=self.optimizer,
                     options=optimization_params,
                     tol=minimize_tol,
@@ -957,9 +994,9 @@ class VQESolver(Solver):
     def _log_scipy_counts(self, res: OptimizeResult, result: VQEResult) -> None:
         """Say once, at INFO, when scipy counted differently from what the run recorded.
 
-        scipy's own nfev and nit differ per optimiser (Newton-CG's nfev leaves out its gradient
-        calls, trust-constr and Nelder-Mead start nit at one), so the result stores the recorded
-        counts and this line keeps scipy's for anyone comparing with a bare scipy run.
+        scipy's own nfev and nit differ per optimiser (Newton-CG's nfev leaves out the calls of
+        _hessian_product, trust-constr and Nelder-Mead start nit at one), so the result stores the
+        recorded counts and this line keeps scipy's for anyone comparing with a bare scipy run.
         """
         scipy_nfev = getattr(res, 'nfev', None)
         scipy_nit = getattr(res, 'nit', None)
@@ -1033,8 +1070,6 @@ class VQESolver(Solver):
         ansatz = self._build_ansatz(self.qubit_op.num_qubits)
         x0 = self._compute_initial_parameters(ansatz)
 
-        # state that the Aer path binds during circuit preparation must be bound here too
-        # TODO: add ansatz_logical
         self._build_init_data(FAST_PATH_BACKEND, ansatz, self.qubit_op, x0, exact_estimator=True)
 
         self.logger.info(

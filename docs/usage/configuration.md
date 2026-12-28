@@ -277,9 +277,9 @@ Every result carries the following alongside the energy:
   `nit` is the number of steps recorded, which is the number of step rows
   without the row for the starting point. Both mean the same for every
   optimiser and however the run ends. SciPy's own counts differ for some
-  optimisers (`Newton-CG` leaves its gradient calls out of `nfev`, `trust-constr`
-  and `Nelder-Mead` count the starting point as an iteration, `COBYLA` reports no
-  `nit`), so the log gives them once at `INFO` when they differ from the stored
+  optimisers (`Newton-CG` leaves the two evaluations per second derivative out of
+  `nfev`, `trust-constr` and `Nelder-Mead` count the starting point as an
+  iteration, `COBYLA` reports no `nit`), so the log gives them once at `INFO` when they differ from the stored
   counts, and they are not stored.
 - **Stop reason.** One of five values the pipeline decides from its own counters
   and SciPy's success flag, never from SciPy's wording:
@@ -305,13 +305,35 @@ Every result carries the following alongside the energy:
   evaluation (`minimum_evaluation`, counted from 1; the first one on a tie).
   After an evaluation limit it can belong to a step that was never finished, so
   no step row has to reach it.
+- **Final state.** After the run the pipeline computes the state of the circuit at
+  the reported parameters, without sampling or noise: its energy and its number of
+  electrons. When the number is not the one of the molecule, the log warns you,
+  because the energy then belongs to the molecule with another charge (see
+  [Failure Modes](../scientific/vqe-algorithm.md#failure-modes)). Works up to 20 qubits.
+- **Outcome.** The energy of that state, judged by the exact and the Hartree-Fock
+  energy. The first row that fits counts; 1.6 mHa is chemical accuracy:
+
+    | Outcome | The final state is |
+    |---|---|
+    | invalid | more than 0.001 mHa below the exact energy, so it is not a state of this molecule |
+    | `success` | at most 1.6 mHa above the exact energy |
+    | `hf_trap` | within 1.6 mHa of Hartree-Fock |
+    | `above_hf` | above Hartree-Fock |
+    | `partial` | between the two |
+
+    The log adds the share of the correlation energy the run recovered: 0 % at
+    Hartree-Fock, 100 % at the exact energy. There is no outcome when the molecule
+    is too large for an exact energy, or above 20 qubits. In Python an invalid run has
+    no `outcome_class`, and `variational_violation` is true. The
+    [benchmark](../scientific/benchmarking.md#molecules-and-reference-energies)
+    sorted its runs into four classes of its own, with other limits.
 
 The PDF report (`--report`) lists Evaluations, Steps, `nfev`, `nit`, Stop reason,
 Optimizer message, the evaluation the minimum came from and Budget hit. The
 Prometheus metrics gain step, evaluation and budget values; see
 [Performance Metrics](../monitoring/performance-metrics.md). The Kafka record
 does not carry the step rows, the stop reason, the optimiser message, the
-minimum's evaluation number or the budget flag.
+minimum's evaluation number, the budget flag, the final state or the outcome.
 
 ### `--convergence` and `--threshold`
 

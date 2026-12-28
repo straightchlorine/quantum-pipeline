@@ -1,17 +1,10 @@
 """The batch script: every run it plans is one the pipeline accepts, and has its own key."""
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
-
-from quantum_pipeline.configs.parsing.argparser import QuantumPipelineArgParser
-
-REPO = Path(__file__).parents[2]
-sys.path.insert(0, str(REPO / 'scripts'))
-
-from generate_ml_batch import (  # noqa: E402
+from generate_ml_batch import (
     LANE_GPU,
     LANE_MOLECULE_FILES,
     LANE_SERVICES,
@@ -20,6 +13,10 @@ from generate_ml_batch import (  # noqa: E402
     build_docker_command,
     generate_run_matrix,
 )
+
+from quantum_pipeline.configs.parsing.argparser import QuantumPipelineArgParser
+
+REPO = Path(__file__).parents[2]
 
 
 @pytest.fixture(scope='module')
