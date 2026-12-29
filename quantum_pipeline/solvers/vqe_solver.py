@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 from qiskit.circuit.library import EfficientSU2, ExcitationPreserving, RealAmplitudes
-from qiskit.quantum_info import Statevector, state_fidelity
+from qiskit.quantum_info import Statevector
 from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
 from qiskit_aer.backends.aer_simulator import AerBackend
 from qiskit_aer.primitives import EstimatorV2 as AerEstimatorV2
@@ -14,18 +14,14 @@ from qiskit_algorithms.gradients import ReverseEstimatorGradient
 from qiskit_ibm_runtime import EstimatorV2, Session
 from scipy.optimize import OptimizeResult, minimize
 
-from quantum_pipeline.circuits import HFData, build_hf_initial_state
+from quantum_pipeline.circuits import HFData, build_hf_initial_state, hf_angles
 from quantum_pipeline.configs.constants import (
-    EP_HF_INIT_JITTER,
-    EP_INIT_JITTER,
+    DEFAULT_INIT_SIGMA,
     FAST_PATH_BACKEND,
     FAST_PATH_MAX_QUBITS,
     FINAL_STATE_MAX_QUBITS,
     GRADIENT_OPTIMIZERS,
     HESSIAN_PRODUCT_STEP,
-    HF_FIDELITY_THRESHOLD,
-    HF_PRE_OPT_ATTEMPTS,
-    HF_PRE_OPT_MAXITER,
 )
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
@@ -81,6 +77,40 @@ class InvalidSolverConfigError(ValueError):
     """
 
 
+def resolve_start(
+    ansatz_type: str, init_strategy: str | None, init_sigma: float | None
+) -> tuple[str, float | None]:
+    """The start strategy and the width of its push, with the defaults filled in.
+
+    Checked here, not in the parser: a --load file and the Python API skip the parser.
+    """
+    if init_strategy is None:
+        init_strategy = 'hf' if ansatz_type == 'ExcitationPreserving' else 'random'
+
+    if init_strategy not in ('random', 'hf'):
+        raise InvalidSolverConfigError(
+            f"init_strategy must be 'random' or 'hf', got {init_strategy!r}"
+        )
+
+    if init_strategy == 'random':
+        if init_sigma is not None:
+            raise InvalidSolverConfigError('init_sigma needs init_strategy hf; this run is random')
+        return 'random', None
+
+    if init_sigma is None:
+        return 'hf', DEFAULT_INIT_SIGMA
+
+    if (
+        isinstance(init_sigma, bool)
+        or not isinstance(init_sigma, (int, float))
+        or not 0 <= init_sigma < np.inf
+    ):
+        raise InvalidSolverConfigError(
+            f'init_sigma must be a number of at least 0, got {init_sigma!r}'
+        )
+    return 'hf', float(init_sigma)
+
+
 class VQESolver(Solver):
     def __init__(
         self,
@@ -96,7 +126,8 @@ class VQESolver(Solver):
         convergence_threshold: float | None = None,
         optimization_level: int = 3,
         seed: int | None = None,
-        init_strategy: str = 'random',
+        init_strategy: str | None = None,
+        init_sigma: float | None = None,
         hf_data: HFData | None = None,
         max_evaluations: int | None = None,
         step_callbacks: Sequence[Callable[[VQEProcess], None]] | None = None,
@@ -176,9 +207,8 @@ class VQESolver(Solver):
 
         self.convergence_threshold = convergence_threshold
         self.optimization_level = optimization_level
-        self.init_strategy = init_strategy
+        self.init_strategy, self.init_sigma = resolve_start(ansatz_type, init_strategy, init_sigma)
         self.hf_data = hf_data
-        self.effective_init_strategy = init_strategy
 
     def _optimize_circuits(self, ansatz, hamiltonian, backend):
         """Prepare ISA-compatible circuits and observables"""
@@ -212,9 +242,8 @@ class VQESolver(Solver):
         no particle-number constraint. They are built bare, with no initial state.
 
         Prepending the HF circuit does not help: the fixed CX layers clear it out
-        as soon as any rotation is non-zero. HF enters through the initial parameters,
-        for both circuits: `_compute_hf_initial_parameters` runs a
-        short search for parameters whose output has high fidelity with the HF state.
+        as soon as any rotation is non-zero. With init_strategy 'hf' HF enters through the
+        initial parameters instead (see `hf_angles`).
 
         `ExcitationPreserving` is built from RZ rotations and XX+YY two-qubit gates.
         An XX+YY gate only moves an excitation between its two qubits, so the number
@@ -223,19 +252,6 @@ class VQESolver(Solver):
         the electron count and places them in the lowest orbitals before any gate
         runs - the circuit can never leave that sector.
         `build_hf_initial_state` builds it.
-
-        Its initial parameters are a seeded Gaussian jitter around zero, set in
-        `_compute_initial_parameters`; the width depends on `init_strategy`. `'hf'` uses
-        N(0, `EP_HF_INIT_JITTER`) = N(0, 0.01), `'random'` uses N(0, `EP_INIT_JITTER`) =
-        N(0, 0.5). The start is not exactly zero - there the circuit outputs the
-        HF state unchanged, and HF is a stationary point of the energy with respect to
-        single excitations (Brillouin's theorem): the gradient there is zero and an
-        optimizer started there has nothing to follow. That is why even the `hf` arm
-        carries a small jitter.
-        Measured on H2/sto3g at 2 reps with COBYLA, seeds 1-3: the `hf` arm stays within
-        0.1 mHa of HF; the `random` arm starts about 0.5 Ha above HF and reaches the
-        correlation energy (20.6 mHa below HF) on every seed. `init_strategy` records the
-        arm that ran.
 
         `entanglement='full'` is also needed. With gates only between neighbouring qubits,
         every XX+YY gate is a rotation between two adjacent spin orbitals.
@@ -279,100 +295,28 @@ class VQESolver(Solver):
 
         return ansatze.get(self.ansatz_type, ansatze['EfficientSU2'])()
 
-    def _compute_hf_initial_parameters(self, ansatz):
-        """Find parameters of a bare `EfficientSU2` or `RealAmplitudes` that prepare the HF state.
+    def _compute_initial_parameters(self, ansatz):
+        """Start angles: anywhere on the circle, or the HF state plus a random push."""
+        if self.init_strategy == 'random':
+            self.logger.info(f'Starting at random angles, seed {self.seed}')
+            rng = np.random.default_rng(self.seed)
+            return 2 * np.pi * rng.random(ansatz.num_parameters)
 
-        Performs a short classical pre-optimization to find parameters where
-        the ansatz output matches the HF state (maximizes state fidelity).
-        This avoids the problem of prepending HF circuit + zero params, where
-        the fixed CX gates in both circuits destroy the HF state.
-        """
         if self.hf_data is None:
-            raise ValueError('HF data must be provided for HF parameter computation')
-
-        hf_circuit = build_hf_initial_state(self.hf_data)
-        target_sv = Statevector(hf_circuit)
-
-        def neg_fidelity(params):
-            bound = ansatz.assign_parameters(params)
-            sv = Statevector(bound)
-            return -state_fidelity(sv, target_sv)
-
-        best_fid = 0.0
-        best_params = np.zeros(ansatz.num_parameters)
-        n_attempts = HF_PRE_OPT_ATTEMPTS
-
-        # Default to seed 0 for reproducible HF pre-optimization
-        seed = self.seed if self.seed is not None else 0
-
-        for i in range(n_attempts):
-            rng = np.random.default_rng(seed + i)
-            x0 = 2 * np.pi * rng.random(ansatz.num_parameters)
-            res = minimize(
-                neg_fidelity, x0, method='COBYLA', options={'maxiter': HF_PRE_OPT_MAXITER}
-            )
-
-            fid = -res.fun
-            if fid > best_fid:
-                best_fid = fid
-                best_params = res.x
-            if best_fid > HF_FIDELITY_THRESHOLD:
-                break
+            raise ValueError("init_strategy 'hf' requires hf_data")
 
         self.logger.info(
-            f'HF parameter pre-optimization: fidelity={best_fid:.6f} after {i + 1} attempts'
+            f'Starting at the Hartree-Fock state plus a random push of {self.init_sigma} rad, '
+            f'seed {self.seed or 0}'
         )
-        return best_params
 
-    def _compute_initial_parameters(self, ansatz):
-        """Compute initial ansatz parameters based on the configured strategy.
+        # ExcitationPreserving begins in the HF state, exact angles are all zero
+        in_circuit = self.ansatz_type == 'ExcitationPreserving'
+        exact = 0 if in_circuit else hf_angles(ansatz, self.hf_data)
 
-        Sets `effective_init_strategy` to what actually produced the start point, and
-        `_build_init_data` stores that value, not the requested `init_strategy`:
-
-        - `'hf'` when the HF pre-optimization ran (`EfficientSU2`, `RealAmplitudes`),
-        - `'hf'` or `'random'` for `ExcitationPreserving`, as requested: HF reference state
-          plus a seeded N(0, `EP_HF_INIT_JITTER`) jitter for `'hf'` and N(0,
-          `EP_INIT_JITTER`) for `'random'`,
-        - `'random'` when `'hf'` was requested for the other ansatzes but `hf_data` is
-          missing (a warning is logged).
-        """
-        param_num = ansatz.num_parameters
-
-        # ExcitationPreserving prepends the HF circuit as initial_state (see _build_ansatz).
-        if self.ansatz_type == 'ExcitationPreserving':
-            sigma = EP_HF_INIT_JITTER if self.init_strategy == 'hf' else EP_INIT_JITTER
-            self.effective_init_strategy = 'hf' if self.init_strategy == 'hf' else 'random'
-            rng = np.random.default_rng(self.seed if self.seed is not None else 0)
-
-            self.logger.info(
-                'ExcitationPreserving: HF reference state plus N(0, %s) parameter jitter, '
-                'recorded as %s',
-                sigma,
-                self.effective_init_strategy,
-            )
-
-            return sigma * rng.standard_normal(param_num)
-
-        self.effective_init_strategy = 'random'
-        if self.init_strategy == 'hf':
-            if self.hf_data is not None:
-                self.logger.info('Computing HF-equivalent initial parameters...')
-                params = self._compute_hf_initial_parameters(ansatz)
-                self.effective_init_strategy = 'hf'
-                return params
-
-            self.logger.warning(
-                'HF init strategy requested but no HF data available, falling back to random'
-            )
-
-        if self.seed is not None:
-            rng = np.random.default_rng(self.seed)
-            self.logger.info(f'Using seed {self.seed} for parameter initialization')
-        else:
-            rng = np.random.default_rng()
-
-        return 2 * np.pi * rng.random(param_num)
+        # without a seed the push is the same every time
+        rng = np.random.default_rng(self.seed or 0)
+        return exact + self.init_sigma * rng.standard_normal(ansatz.num_parameters)
 
     @property
     def _nuclear_repulsion(self) -> np.float64 | None:
@@ -851,7 +795,8 @@ class VQESolver(Solver):
             noise_backend=self.backend_config.noise if self.backend_config.noise else 'undef',
             default_shots=self.default_shots,
             seed=self.seed,
-            init_strategy=self.effective_init_strategy,
+            init_strategy=self.init_strategy,
+            init_sigma=self.init_sigma,
             ansatz_name=self.ansatz_type,
             exact_estimator=exact_estimator,
         )

@@ -33,8 +33,13 @@ MOLECULES = [
 ]
 
 # From this start point every gradient optimiser reaches the exact energy.
-START = '--molecule-index 1 --ansatz ExcitationPreserving --ansatz-reps 2 --seed 1 '
-SMALL = '--molecule-index 1 --ansatz ExcitationPreserving --ansatz-reps 1 --seed 1 '
+START = (
+    '--molecule-index 1 --ansatz ExcitationPreserving --ansatz-reps 2 '
+    '--init-strategy hf --init-sigma 0.5 --seed 1 '
+)
+SMALL = START.replace('--ansatz-reps 2', '--ansatz-reps 1')
+# next to the Hartree-Fock state, for runs too short to go far
+NEAR = SMALL.replace('--init-sigma 0.5', '--init-sigma 0.01')
 
 # (arguments, how far above the exact energy the result may lie, in Ha)
 CHEMICAL_ACCURACY = 1.6e-3
@@ -42,7 +47,8 @@ CORRELATION = 0.0206  # the Hartree-Fock energy of H2 lies this far up
 RUNS = [
     # gradient optimisers on the analytic path
     (
-        START + '--optimizer L-BFGS-B --init-strategy random --basis sto3g --no-freeze-core '
+        '--molecule-index 1 --ansatz ExcitationPreserving --ansatz-reps 2 --seed 1 '
+        '--optimizer L-BFGS-B --init-strategy random --basis sto3g --no-freeze-core '
         '--max-evaluations 30000',
         1e-6,
     ),
@@ -59,11 +65,10 @@ RUNS = [
     # circuits and start points
     ('--molecule-index 1 --ansatz EfficientSU2 --ansatz-reps 3 --seed 4', 1e-6),
     ('--molecule-index 1 --ansatz RealAmplitudes --ansatz-reps 3 --seed 3', 1e-6),
-    (SMALL + '--init-strategy hf', CORRELATION),
     # the molecule; the bounds are tight enough to fail with the energy of a smaller basis
     (START + '--geometry-scale 1.5', 1e-6),
-    (SMALL + '--basis 6-31g --init-strategy hf --max-steps 1', 0.03),
-    (SMALL + '--basis cc-pvdz --init-strategy hf --max-evaluations 1', 0.045),
+    (NEAR + '--basis 6-31g --max-steps 1', 0.03),
+    (NEAR + '--basis cc-pvdz --max-evaluations 1', 0.045),
     # simulators
     *[
         (
@@ -77,8 +82,7 @@ RUNS = [
     ],
     (SMALL + '--optimizer COBYLA --shots 2000 --max-evaluations 40', 0.1),
     (
-        SMALL + '--init-strategy hf --optimizer COBYLA --shots 2000 --noise fake_jakarta '
-        '--max-evaluations 5',
+        NEAR + '--optimizer COBYLA --shots 2000 --noise fake_jakarta --max-evaluations 5',
         0.3,
     ),
 ]
@@ -90,8 +94,8 @@ LIMITS = {
     '--max-evaluations 4': (2, 4),
 }
 FROZEN = (
-    '--molecule-index 2 --freeze-core --init-strategy hf --ansatz ExcitationPreserving '
-    '--ansatz-reps 1 --max-steps 1'
+    '--molecule-index 2 --freeze-core --init-strategy hf --init-sigma 0.01 '
+    '--ansatz ExcitationPreserving --ansatz-reps 1 --max-steps 1'
 )
 COARSE = START + '--convergence --threshold 1e-2'
 REPORT = START + '--report --max-steps 1'
@@ -116,6 +120,7 @@ RECORDED = {
     '--ansatz-reps': 'ansatz_reps',
     '--seed': 'seed',
     '--init-strategy': 'init_strategy',
+    '--init-sigma': 'init_sigma',
     '--shots': 'default_shots',
     '--noise': 'noise_backend',
 }
@@ -271,6 +276,13 @@ def test_freeze_core_leaves_the_core_out(command):
     # 12 qubits and no core energy without the option
     assert result.initial_data.num_qubits == 10
     assert result.core_energy == pytest.approx(-7.7983328, abs=1e-6)
+
+
+def test_excitation_preserving_starts_at_hartree_fock_without_a_choice(command):
+    arguments = '--molecule-index 1 --ansatz ExcitationPreserving --max-steps 1'
+    used = command('--file molecules.json ' + arguments).initial_data
+
+    assert (used.init_strategy, used.init_sigma) == ('hf', 0.1)
 
 
 def test_exact_wins_over_shots(command):

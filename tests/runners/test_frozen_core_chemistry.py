@@ -143,7 +143,10 @@ def test_lih_frozen_core_run_is_within_chemical_accuracy_of_fci():
         ansatz_type='ExcitationPreserving',
         ansatz_reps=1,
         default_shots=None,
-        # This seed's jitter leaves the HF plateau; seeds 1-3 stop on it, 20 mHa above.
+        # One repetition keeps the run short, but most starts then stop 20 mHa above, at HF:
+        # 6 of 10 seeds with this push, all 10 with the default one.
+        init_strategy='hf',
+        init_sigma=0.5,
         seed=1000,
         max_steps=120,
         max_evaluations=20_000,

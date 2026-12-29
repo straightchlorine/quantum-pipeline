@@ -206,7 +206,6 @@ def build_iteration_features(source_dfs, new_experiment_ids_df, processing_date)
         'experiment_id',
         col('basis_set'),
         col('ansatz_name').alias('ansatz_type'),
-        # TODO: the solver stores the requested init_strategy, even when it fell back to random
         col('init_strategy'),
     )
 

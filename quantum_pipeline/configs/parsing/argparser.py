@@ -4,6 +4,7 @@ import os
 from typing import Any
 
 from quantum_pipeline.configs import settings
+from quantum_pipeline.configs.constants import DEFAULT_INIT_SIGMA
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.parsing.configuration_manager import ConfigurationManager
 from quantum_pipeline.utils.dir import ensure_dir_exists
@@ -225,7 +226,17 @@ class QuantumPipelineArgParser:
             '--init-strategy',
             choices=['random', 'hf'],
             default=DEFAULTS['init_strategy'],
-            help='Parameter initialization strategy: random (default) or hf (Hartree-Fock based)',
+            help='Where the angles start: random (anywhere on the circle) or hf (the Hartree-Fock '
+            'state plus a small random push). Default: hf for ExcitationPreserving, random for '
+            'the other circuits',
+        )
+        vqe_group.add_argument(
+            '--init-sigma',
+            type=float,
+            default=DEFAULTS['init_sigma'],
+            help='Width in radians of the random push added to every angle, only with '
+            f'--init-strategy hf (default: {DEFAULT_INIT_SIGMA}). With 0 a gradient optimiser '
+            'usually stays at the Hartree-Fock energy',
         )
 
     def _add_output_logging(self):

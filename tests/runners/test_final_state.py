@@ -49,7 +49,7 @@ def test_exact_run_ends_in_the_state_it_reports(run, caplog, no_analytic):
 
 
 def test_frozen_core_counts_the_electrons_that_are_left(run, caplog):
-    result = run(LIH, freeze_core=True, init_strategy='hf', max_steps=1)
+    result = run(LIH, freeze_core=True, init_strategy='hf', init_sigma=0.01, max_steps=1)
 
     assert result.state_energy == pytest.approx(result.vqe_result.total_energy, abs=1e-9)
     assert result.n_particles_expect == pytest.approx(2, abs=1e-9)
@@ -79,6 +79,7 @@ def test_sampled_run_is_judged_by_its_state_and_not_by_a_lucky_sample(run, caplo
         seed=5,
         optimizer='COBYLA',
         init_strategy='hf',
+        init_sigma=0.01,
         max_steps=20,
         max_evaluations=1,
     )

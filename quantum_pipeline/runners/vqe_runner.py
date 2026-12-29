@@ -30,7 +30,7 @@ from quantum_pipeline.monitoring import get_performance_monitor
 from quantum_pipeline.report.report_generator import ReportGenerator
 from quantum_pipeline.runners.runner import Runner
 from quantum_pipeline.solvers.optimizer_config import OptimizerConfigFactory
-from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError, VQESolver
+from quantum_pipeline.solvers.vqe_solver import InvalidSolverConfigError, VQESolver, resolve_start
 from quantum_pipeline.stream.kafka_interface import KafkaProducerError, VQEKafkaProducer
 from quantum_pipeline.stream.serialization.interfaces.vqe import VQEDecoratedResultInterface
 from quantum_pipeline.structures.outcome import Outcome, judge
@@ -89,7 +89,8 @@ class VQERunner(Runner):
         default_shots: int | None = 1024,
         no_analytic: bool = False,
         seed: int | None = None,
-        init_strategy: str = 'random',
+        init_strategy: str | None = None,
+        init_sigma: float | None = None,
         freeze_core: bool = False,
         report: bool = False,
         kafka: bool = False,
@@ -156,7 +157,7 @@ class VQERunner(Runner):
         self.convergence_threshold = convergence_threshold
         self.max_evaluations = max_evaluations
         self.seed = seed
-        self.init_strategy = init_strategy
+        self.init_strategy, self.init_sigma = resolve_start(ansatz_type, init_strategy, init_sigma)
         self.freeze_core = freeze_core
 
         # A bad optimiser name or budget fails here, not once per molecule inside the loop.
@@ -339,6 +340,7 @@ class VQERunner(Runner):
                 convergence_threshold=self.convergence_threshold,
                 seed=self.seed,
                 init_strategy=self.init_strategy,
+                init_sigma=self.init_sigma,
                 # ceiling on objective calls (see VQESolver._enforce_eval_limit)
                 max_evaluations=self.max_evaluations,
                 # 'hf' init needs hf_data; ExcitationPreserving requires it structurally.

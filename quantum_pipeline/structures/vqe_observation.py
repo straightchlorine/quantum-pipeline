@@ -29,6 +29,9 @@ class VQEInitialData:
     init_strategy: str = 'random'
     ansatz_name: str = 'EfficientSU2'
     exact_estimator: bool = False
+    # width in radians of the random push from the Hartree-Fock start;
+    # None for a random start.
+    init_sigma: float | None = None
 
 
 # One objective call.
