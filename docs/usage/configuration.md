@@ -56,7 +56,8 @@ by
 | VQE | `--convergence` | flag | `false` | Enable convergence-based stopping |
 | VQE | `--threshold` | float | `1e-6` | Convergence threshold (Hartree) |
 | VQE | `--optimizer` | choice | `L-BFGS-B` | Optimization algorithm |
-| VQE | `--init-strategy` | choice | `random` | Parameter init (`random`, `hf`); `hf` with `EfficientSU2` can stall at 2 repetitions, so prefer `--ansatz-reps 3`, see [below](#-init-strategy) |
+| VQE | `--init-strategy` | choice | `hf` for `ExcitationPreserving`, else `random` | Where the angles start; `hf` with `EfficientSU2` stalls at 2 repetitions, so use `--ansatz-reps 3`, see [below](#-init-strategy) |
+| VQE | `--init-sigma` | float | `0.1` with `hf` | Width of the random push from the Hartree-Fock start, see [below](#-init-sigma) |
 | VQE | `--seed` | int | `None` | Random seed for reproducibility |
 | Output | `--output-dir` | path | `./gen` | Output directory; currently has no effect, output goes to `gen/` |
 | Output | `--log-level` | choice | `INFO` | Logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
@@ -142,7 +143,7 @@ pattern is fixed per ansatz and is not configurable.
 |--------|-----------|------------------|-------|
 | `EfficientSU2` (default) | RY and RZ | CNOTs, reverse-linear | General-purpose; supports `--init-strategy hf`; at 2 repetitions `hf` can stall at the Hartree-Fock energy, see [`--init-strategy`](#-init-strategy) |
 | `RealAmplitudes` | RY only | CNOTs, reverse-linear | Half the parameters of `EfficientSU2`; reaches only states with real amplitudes; supports `--init-strategy hf` |
-| `ExcitationPreserving` | RZ | XX+YY rotations, all-to-all | Preserves particle number; starts from the Hartree-Fock determinant plus a parameter jitter (narrow for `--init-strategy hf`, wide for `random`) and fails without Hartree-Fock data |
+| `ExcitationPreserving` | RZ | XX+YY rotations, all-to-all | Preserves particle number; starts with `--init-strategy hf` unless you choose `random` |
 
 See [Ansatz Construction](../scientific/vqe-algorithm.md#ansatz-construction)
 for parameter counts and the reasoning behind each configuration.
@@ -333,7 +334,8 @@ Optimizer message, the evaluation the minimum came from and Budget hit. The
 Prometheus metrics gain step, evaluation and budget values; see
 [Performance Metrics](../monitoring/performance-metrics.md). The Kafka record
 does not carry the step rows, the stop reason, the optimiser message, the
-minimum's evaluation number, the budget flag, the final state or the outcome.
+minimum's evaluation number, the budget flag, the final state, the outcome or
+`init_sigma`.
 
 ### `--convergence` and `--threshold`
 
@@ -372,25 +374,14 @@ also needs a local run without `--noise` or `--gpu`, with at most 16 qubits.
 
 ### `--init-strategy`
 
-| Strategy | Description |
-|----------|-------------|
-| `random` | Uniform random in [0, 2pi) (default) |
-| `hf` | Hartree-Fock pre-optimized starting point (`EfficientSU2`, `RealAmplitudes`); a narrower jitter for `ExcitationPreserving` |
+| Strategy | Start of every angle | Default for |
+|----------|----------------------|-------------|
+| `random` | Uniform in [0, 2pi) | `EfficientSU2`, `RealAmplitudes` |
+| `hf` | At the Hartree-Fock state, plus a small random push | `ExcitationPreserving` |
 
-
-The flag applies to `EfficientSU2` and `RealAmplitudes`. For these two, `hf`
-runs a classical search of up to 10 attempts of 1,000 iterations each, which
-stops once the fidelity with the Hartree-Fock state reaches 0.9999. Without Hartree-Fock
-data both log a warning and fall back to random, and the stored `init_strategy`
-then records `random`. For `ExcitationPreserving`, `hf` means a jitter of 0.01
-around the Hartree-Fock point and `random` a jitter of 0.5 inside the
-Hartree-Fock electron-number sector; both are recorded as requested.
-
-Measured on H\(_2\)/sto3g with `ExcitationPreserving` at the default 2 repetitions
-and COBYLA, seeds 1-3, up to 1,000 evaluations: `hf` stayed within 0.1 mHa of the
-Hartree-Fock energy. `random` reached the exact ground state, 20.6 mHa below
-Hartree-Fock, on all three seeds. See
-[Hartree-Fock Initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
+`hf` puts the circuit exactly in the Hartree-Fock state and then moves every angle
+a little; [`--init-sigma`](#-init-sigma) says how much. The result records both as
+`init_strategy` and `init_sigma`.
 
 In the October 2026 benchmark the `hf` start rarely reached the exact energy at
 STO-3G and cost more wall time than it saved; see
@@ -398,17 +389,32 @@ STO-3G and cost more wall time than it saved; see
 qubits neither start reached it; see
 [Benchmarking at 20 Qubits](../scientific/benchmarking-20-qubits.md#time-and-the-cost-of-the-pre-optimisation).
 
-With `hf` at the default 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
+That benchmark used an earlier version, which searched for the start.
+
+With `hf` at the default 2 repetitions `EfficientSU2` and `RealAmplitudes` can stop at the Hartree-Fock energy; for H\(_2\) at STO-3G all 10 seeds tried did, with L-BFGS-B and the default `--init-sigma`. Use `--ansatz-reps 3`; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
+
+### `--init-sigma`
+
+Width of the random push that `--init-strategy hf` adds to every angle: the
+standard deviation of a normal distribution, in radians. Default: 0.1. Larger
+values start further away from Hartree-Fock. With 0 the run starts exactly there,
+and a gradient optimiser usually stays.
+
+Which width is best depends on the molecule. With `ExcitationPreserving` and
+L-BFGS-B, 59 of 76 BH runs reached the exact energy to 1.6 mHa with 0.1, and 1 of
+76 with 0.5 (3 repetitions, up to 300 steps, two bond lengths). For H\(_2\) with
+the same circuit at the default 2 repetitions, 0.5 reached it for 10 of 10 seeds
+and 0.1 for 9 of 10.
+
+A negative value, or `--init-sigma` with a `random` start, exits with code 2.
 
 ### `--seed`
 
 Random seed for reproducible parameter initialization; on the analytic path the same seed
 gives the same run bit for bit, in any process on one machine with the same library versions.
 Must be a non-negative integer; a negative value exits with code 2. Default: `None` (random).
-Two steps fall back to a fixed seed of 0 when this flag is omitted, so they are
-reproducible either way: the jitter of `ExcitationPreserving` and the
-Hartree-Fock search that `--init-strategy hf` runs for `EfficientSU2` and
-`RealAmplitudes`.
+Without this flag a `random` start is different every time, while `--init-strategy hf`
+uses seed 0, so its push is the same every time.
 
 ## Backend Flags
 

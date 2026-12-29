@@ -102,8 +102,6 @@ nvidia-smi
 **Solution:**
 
 Run multiple simulations with different seeds, or use `--init-strategy hf` to start from the Hartree-Fock state.
-In one H2/6-31g run with L-BFGS-B, random init spent over 1000 evaluations and ended at a positive energy,
-while HF init reached -1.857 Ha in 50 evaluations (see the table in the [changelog](../changelog.md#200)).
 With `hf` at the default 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
 
 ## Docker Issues

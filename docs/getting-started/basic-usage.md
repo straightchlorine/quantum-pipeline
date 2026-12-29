@@ -112,21 +112,14 @@ quantum-pipeline --file data/molecules.json --ansatz RealAmplitudes
 
 The entanglement pattern is fixed per ansatz and is not a command-line option.
 
-Two initialization strategies are available, `--init-strategy random` (the
-default) and `--init-strategy hf`, but what they do depends on the ansatz:
+`--init-strategy` picks where the angles start:
 
+- `random` - uniform in [0, 2pi). The default for `EfficientSU2` and `RealAmplitudes`.
+- `hf` - at the Hartree-Fock state, plus a small random push whose width is `--init-sigma`. The
+  default for `ExcitationPreserving`.
 
-| Ansatz | Parameters start at | Effect of `--init-strategy hf` |
-|--------|---------------------|--------------------------------|
-| `EfficientSU2` | Uniform [0, 2pi) | Runs a pre-optimization that finds parameters reproducing the Hartree-Fock state. At 2 repetitions an optimizer can stall there, see below |
-| `RealAmplitudes` | Uniform [0, 2pi) | Runs the same pre-optimization |
-| `ExcitationPreserving` | A small jitter off zero, applied on top of the Hartree-Fock determinant the circuit always starts from | Narrows the jitter (standard deviation 0.01 instead of 0.5); the Hartree-Fock reference is built into the circuit either way |
-
-
-With `hf` at the default 2 repetitions, a gradient optimizer can stop at the Hartree-Fock energy; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
-
-For `EfficientSU2` and `RealAmplitudes`, `hf` falls back to random, with a
-warning, only when no Hartree-Fock data is available. What the strategies did in
+With `hf` at the default 2 repetitions, a gradient optimizer can stop at the Hartree-Fock energy; see
+[Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization). What the strategies did in
 the runs so far is described under
 [`--init-strategy`](../usage/configuration.md#-init-strategy).
 

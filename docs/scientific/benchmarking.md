@@ -259,13 +259,14 @@ ansatz or optimiser would leave the plateau was not tested.
 ## Does the Hartree-Fock Start Help? { #hartree-fock-start-at-sto-3g }
 
 Rarely at STO-3G. It reaches FCI in 1 of 18 runs, against 2 of 18 from a random
-start, and its search costs more time than the VQE it saves.
+start, and the search it needed then cost more time than the VQE it saved.
 
 !!! note "Pre-optimisation"
     A Hartree-Fock start needs starting angles at which the circuit prepares the
-    HF state. The pipeline finds them with a classical search before the VQE (see
+    HF state. The pipeline found them with a classical search before the VQE (see
     [Hartree-Fock Initialisation](vqe-algorithm.md#hartree-fock-initialization)).
     That search is the pre-optimisation, and its time counts in the wall time.
+    Since version 3.5.0 the angles are worked out directly, in well under a second.
 
 | Start (analytic lane, 18 runs) | HF plateau | Reached FCI | Wrong sector | Elsewhere |
 |--------------------------------|------------|-------------|--------------|-----------|

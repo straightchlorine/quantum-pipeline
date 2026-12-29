@@ -104,6 +104,9 @@ plateau cell it is 11.5% to 23.8%, and 17.9% and 19.0% at seeds 2 and 3.
 
 ## Time and the Cost of the Pre-Optimisation
 
+These runs used a search for the Hartree-Fock start, which version 3.5.0 replaced by
+an exact start that takes no time.
+
 At 20 qubits the [pre-optimisation](benchmarking.md#hartree-fock-start-at-sto-3g)
 never reached its target: it ran to its limit in every cell, with identical
 output and fidelity 0.956212. The first evaluation of the HF start is 507 mHa

@@ -79,16 +79,14 @@ Convergence mode runs until the energy change falls below the threshold or until
 [`--max-evaluations`](configuration.md#-max-evaluations) (default 30000) is reached.
 With `--gpu` the run uses the Aer exact path, not the analytic path.
 
-The `--init-strategy hf` flag pre-optimizes the parameters against Hartree-Fock data, so the optimizer
-starts from the Hartree-Fock state instead of a random point. In the October 2026 benchmark neither start
+With `--init-strategy hf` the optimiser starts next to the Hartree-Fock state instead of at a random point. In the October 2026 benchmark neither start
 reliably reached the exact energy; see
 [Benchmarking](../scientific/benchmarking.md#hartree-fock-start-at-sto-3g).
 
 This example leaves `--ansatz` at its default, `EfficientSU2`, and uses 5 repetitions:
-with `hf`, `EfficientSU2` is more reliable at 3 repetitions, because at 2 a gradient
+with `hf`, `EfficientSU2` needs at least 3 repetitions, because at 2 a gradient
 optimizer can stop at the Hartree-Fock energy;
-see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization). See [Ansatz and Init Strategy Comparison](#ansatz-and-init-strategy-comparison)
-for what the flag does with the other two.
+see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
 
 !!! note "GPU performance"
     In the October 2026 benchmark the GPU gave no gain at 4 qubits and gained more as the qubit count grew; see [Is the GPU Faster?](../scientific/benchmarking.md#speed-per-evaluation). The `cc-pvdz` basis set generates many more qubits than `sto3g`, so check your GPU memory; the card memory used at 20 qubits is in [Throughput](../scientific/benchmarking-20-qubits.md#throughput). For circuits exceeding GPU memory, consider `--simulation-method tensor_network`.
@@ -266,15 +264,15 @@ quantum-pipeline \
 With the same `--seed` and configuration, exact runs on the analytic path give the same energies; on the Aer path identical reruns can end slightly apart (see [Reproducibility](../scientific/benchmarking.md#reproducibility)). Use `--report` to generate convergence plots for visual
 comparison.
 
-The commands above vary the ansatz and the strategy together rather than
-crossing them, because `--init-strategy hf` does something different for each
-ansatz:
+| Ansatz | Entangling layer | Starts without `--init-strategy` |
+|--------|------------------|----------------------------------|
+| `EfficientSU2` (default) | CNOTs, reverse-linear | At random angles |
+| `RealAmplitudes` | CNOTs, reverse-linear | At random angles |
+| `ExcitationPreserving` | XX+YY rotations, all-to-all | At the Hartree-Fock state plus a small random push |
 
-| Ansatz | Entangling layer | Circuit starts from | Effect of `--init-strategy hf` |
-|--------|------------------|---------------------|--------------------------------|
-| `EfficientSU2` (default) | CNOTs, reverse-linear | All-zero state, parameters uniform [0, 2pi) | Pre-optimizes the parameters to reproduce the Hartree-Fock state. At 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy, so prefer `--ansatz-reps 3` (see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization)) |
-| `RealAmplitudes` | CNOTs, reverse-linear | All-zero state, parameters uniform [0, 2pi) | Runs the same pre-optimization |
-| `ExcitationPreserving` | XX+YY rotations, all-to-all | The Hartree-Fock determinant, prepended as a fixed initial state, with parameters jittered off zero | Narrows the jitter (0.01 instead of 0.5); the Hartree-Fock reference is in the circuit either way |
+With `--init-strategy hf` the first two need `--ansatz-reps 3`, because at 2 repetitions a gradient
+optimiser can stop at the Hartree-Fock energy (see
+[Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization)).
 
 `RealAmplitudes` keeps only the real-valued RY rotations, which halves the
 parameter count and suits Hamiltonians whose ground state has predominantly

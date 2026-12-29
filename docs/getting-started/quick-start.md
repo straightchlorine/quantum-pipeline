@@ -79,7 +79,7 @@ The molecule format fields:
 and reproducible (see [Common issues](#common-issues)).
 
 A run without `--shots` is exact (expectation values come from the statevector, no sampling),
-so `--exact` is optional. With `hf` at the default 2 repetitions a gradient optimizer can
+so `--exact` is optional. With `hf` at the default 2 repetitions this run would
 stop at the Hartree-Fock energy, which is why this run uses `--ansatz-reps 3`;
 see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
 
@@ -93,7 +93,7 @@ See an [example report (H2, 6-31g, L-BFGS-B, HF init)](https://qp-docs.codextech
 ## Expected output
 
 ```
-2026-12-22 21:10:31,191 - VQERunner - INFO - Processing molecule 1:
+2026-12-29 08:55:56,604 - VQERunner - INFO - Processing molecule 1 (geometry scale 1.0):
 
 Molecule:
     Multiplicity: 1
@@ -106,26 +106,28 @@ Molecule:
         H   1.008
         H   1.008
 
-2026-12-22 21:10:31,223 - VQERunner - INFO - Hamiltonian generated in 0.031493 seconds.
-2026-12-22 21:10:31,223 - VQERunner - INFO - HF reference energy: -1.116759 Ha
-2026-12-22 21:10:31,223 - VQERunner - INFO - Exact energy: -1.137284 Ha
 ...
-2026-12-22 21:10:31,242 - VQERunner - INFO - Problem mapped to qubits in 0.018971 seconds.
-2026-12-22 21:10:31,242 - VQERunner - INFO - Running VQE procedure...
+2026-12-29 08:55:56,730 - VQERunner - INFO - Hamiltonian generated in 0.125378 seconds.
+2026-12-29 08:55:56,730 - VQERunner - INFO - HF reference energy: -1.116759 Ha
+2026-12-29 08:55:56,734 - VQERunner - INFO - Exact energy: -1.137284 Ha
 ...
-2026-12-22 21:10:34,520 - VQESolver - INFO - Analytic-gradient statevector path: 4 qubits, 32 parameters, optimizer L-BFGS-B.
+2026-12-29 08:55:56,737 - VQERunner - INFO - Problem mapped to qubits in 0.002289 seconds.
+2026-12-29 08:55:56,737 - VQERunner - INFO - Running VQE procedure...
+2026-12-29 08:55:56,739 - VQESolver - INFO - Starting at the Hartree-Fock state plus a random push of 0.1 rad, seed 1
+2026-12-29 08:55:56,770 - VQESolver - INFO - Analytic-gradient statevector path: 4 qubits, 32 parameters, optimizer L-BFGS-B.
 ...
-2026-12-22 21:10:36,262 - VQESolver - INFO - VQE completed 57 evaluations over 45 steps:
-2026-12-22 21:10:36,262 - VQESolver - INFO -   Best energy: -1.85238817 Ha (evaluation 55)
-2026-12-22 21:10:36,262 - VQESolver - INFO -   Total energy (electronic + nuclear repulsion): -1.13728383 Ha
-2026-12-22 21:10:36,262 - VQESolver - INFO -   Nuclear repulsion: 0.71510434 Ha
+2026-12-29 08:56:01,084 - VQESolver - INFO - VQE completed 65 evaluations over 56 steps:
+2026-12-29 08:56:01,084 - VQESolver - INFO -   Best energy: -1.85238817 Ha (evaluation 63)
+2026-12-29 08:56:01,084 - VQESolver - INFO -   Total energy (electronic + nuclear repulsion): -1.13728383 Ha
+2026-12-29 08:56:01,084 - VQESolver - INFO -   Nuclear repulsion: 0.71510434 Ha
 ...
-2026-12-22 21:10:36,262 - VQERunner - INFO - Difference to the exact energy: +0.000 mHa
-2026-12-22 21:10:36,262 - VQERunner - INFO - Outcome: success, 100.0% of the correlation energy
-2026-12-22 21:10:36,262 - VQERunner - INFO -   VQE Total Energy: -1.137284 Ha
-2026-12-22 21:10:36,262 - VQERunner - INFO -   HF Reference:     -1.116759 Ha
-2026-12-22 21:10:36,262 - VQERunner - INFO -   Deviation:        -20.525 mHa
-2026-12-22 21:10:36,262 - VQERunner - INFO -   HF-deviation score: 73.3/100
+2026-12-29 08:56:01,089 - VQERunner - INFO - Difference to the exact energy: +0.000 mHa
+2026-12-29 08:56:01,089 - VQERunner - INFO - Outcome: success, 100.0% of the correlation energy
+2026-12-29 08:56:01,089 - VQERunner - INFO - HF-deviation assessment for HH:
+2026-12-29 08:56:01,089 - VQERunner - INFO -   VQE Total Energy: -1.137284 Ha
+2026-12-29 08:56:01,089 - VQERunner - INFO -   HF Reference:     -1.116759 Ha
+2026-12-29 08:56:01,089 - VQERunner - INFO -   Deviation:        -20.525 mHa
+2026-12-29 08:56:01,089 - VQERunner - INFO -   HF-deviation score: 73.3/100
 ```
 
 The exact energy is the lowest one your basis set allows, so the difference to it says how good the
@@ -156,7 +158,7 @@ Hartree-Fock energy, so the exact value varies between runs (see [Common issues]
 | `--optimizer` | Optimization algorithm (see [Optimizer Guide](../usage/optimizers.md)) | `L-BFGS-B` |
 | `--ansatz` | Ansatz type: `EfficientSU2`, `RealAmplitudes`, `ExcitationPreserving` | `EfficientSU2` |
 | `-ar` / `--ansatz-reps` | Ansatz repetition depth | `2` |
-| `--init-strategy` | Parameter initialization: `random` or `hf` (use `hf` with `--ansatz-reps 3`, see [Common issues](#common-issues)) | `random` |
+| `--init-strategy` | Where the angles start: `random` or `hf` (use `hf` with `--ansatz-reps 3`, see [Common issues](#common-issues)) | `random`; `hf` for `ExcitationPreserving` |
 | `--seed` | Random seed for reproducibility | None |
 | `--shots` | Sample with this many shots per circuit execution; without it the run is exact | none (exact) |
 | `--exact` | Exact expectation values. Already the default without `--shots`; overrides `--shots` | off |
@@ -230,7 +232,7 @@ This requires Kafka and Schema Registry to be running. If the broker is unreacha
 
 **Results do not match reference energies?** Random initialization often stops on the Hartree-Fock plateau instead of the exact energy (see [Converged Energies](../scientific/benchmarking.md#converged-energies)).
 Try `--init-strategy hf --ansatz-reps 3` for Hartree-Fock-based initialisation, or increase `--max-steps`.
-With `hf` at the default 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
+With `hf` at the default 2 repetitions a gradient optimizer can stop at the Hartree-Fock energy, as H\(_2\) did for all 10 seeds tried; see [Hartree-Fock initialization](../scientific/vqe-algorithm.md#hartree-fock-initialization).
 
 **Memory errors with large molecules?** Use `--simulation-method matrix_product_state`, reduce `--ansatz-reps`, or use a smaller basis set.
 
