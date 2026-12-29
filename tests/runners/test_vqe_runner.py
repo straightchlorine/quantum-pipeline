@@ -107,6 +107,7 @@ class TestSettings:
             ({'max_steps': 2.5}, 'max_steps must be an int'),
             ({'max_steps': True}, 'max_steps must be an int'),
             ({'max_evaluations': 0}, 'max_evaluations must be at least 1'),
+            ({'init_sigma': 0.1}, 'this run is random'),
             *[
                 ({'geometry_scale': scale}, 'geometry_scale must be a number')
                 for scale in (0, 0.09, 10.01, None, float('nan'), float('inf'), True, '1.25')
@@ -346,6 +347,7 @@ class TestRun:
             no_analytic=True,
             seed=11,
             init_strategy='hf',
+            init_sigma=0.25,
         )
         with patch.object(vqe_runner, 'VQESolver') as solver:
             solver.return_value.solve.return_value = _output().result
@@ -368,6 +370,7 @@ class TestRun:
             'no_analytic': True,
             'seed': 11,
             'init_strategy': 'hf',
+            'init_sigma': 0.25,
         }
 
 

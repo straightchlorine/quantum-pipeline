@@ -32,7 +32,8 @@ def test_a_bare_command_has_these_defaults(parse):
         'threshold': 1e-6,
         'optimizer': 'L-BFGS-B',
         'seed': None,
-        'init_strategy': 'random',
+        'init_strategy': None,
+        'init_sigma': None,
         # backend; no shots means an exact run
         'shots': None,
         'exact': False,
@@ -106,6 +107,7 @@ def test_optimizer_choices_match_the_factory():
         (['--threshold', '1.5e-7'], 'threshold', 1.5e-7),
         (['--seed', '0'], 'seed', 0),
         (['--init-strategy', 'hf'], 'init_strategy', 'hf'),
+        (['--init-sigma', '0.25'], 'init_sigma', 0.25),
         (['--shots', '1'], 'shots', 1),
         (['--no-analytic'], 'no_analytic', True),
         (['--optimization-level', '0'], 'optimization_level', 0),

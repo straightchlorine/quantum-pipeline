@@ -35,7 +35,7 @@ from qiskit_algorithms.gradients import ReverseEstimatorGradient
 
 from quantum_pipeline import __version__
 from quantum_pipeline.circuits import HFData, build_hf_initial_state
-from quantum_pipeline.configs.constants import EP_INIT_JITTER
+from quantum_pipeline.configs.constants import DEFAULT_INIT_SIGMA
 from quantum_pipeline.drivers.molecule_loader import load_molecule, load_molecule_names
 from quantum_pipeline.mappers import JordanWignerMapper
 from quantum_pipeline.runners.vqe_runner import VQERunner
@@ -174,8 +174,9 @@ def measure_tier(
     )
     hf_grad_norm = check_hf_stationary(name, hf_grad)
 
-    # Timed at the solver's default start: EP_INIT_JITTER * N(0, 1) noise.
-    x_ep = EP_INIT_JITTER * np.random.default_rng(42).standard_normal(ep_ansatz.num_parameters)
+    # Timed at the solver's default start: the Hartree-Fock state plus a random push.
+    push = np.random.default_rng(42).standard_normal(ep_ansatz.num_parameters)
+    x_ep = DEFAULT_INIT_SIGMA * push
     t_energy_grad_ep_s = best_of(lambda: energy_and_grad(ep_ansatz, qop, x_ep))
 
     return {

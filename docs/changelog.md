@@ -10,6 +10,42 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## [3.5.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.5.0)
+
+`--init-strategy hf` now starts exactly at the Hartree-Fock state, at once, and you choose how far a
+random push moves it away from there.
+
+### New
+
+- `--init-sigma` sets the width of the random push that `hf` adds to every angle, in radians. The
+  default is 0.1. Results record it as `init_sigma`; it is not in the Kafka record. See
+  [`--init-sigma`](usage/configuration.md#-init-sigma).
+
+### Changed
+
+These runs start somewhere else than in 3.4.0:
+
+- `ExcitationPreserving` without `--init-strategy` starts with `hf` and a push of 0.1. Before, the push
+  was 0.5 and the run was recorded as `random`. The old start is `--init-strategy hf --init-sigma 0.5`.
+- `ExcitationPreserving` with `--init-strategy random` starts at random angles, like the other circuits.
+- `ExcitationPreserving` with `--init-strategy hf` had a push of 0.01. Add `--init-sigma 0.01` for it.
+- `hf` with `EfficientSU2` and `RealAmplitudes` no longer searches for its angles, which took hours at
+  20 qubits. For H2 at STO-3G and the default 2 repetitions all 10 seeds tried now stop at the
+  Hartree-Fock energy (before: 7 of 10); use `--ansatz-reps 3`.
+
+A configuration saved with 3.4.0 holds `"init_strategy": "random"` when you had not chosen a start. With
+`ExcitationPreserving` such a file now starts at random angles, and options on the command line do not
+change that. For the old start, write `"init_strategy": "hf"` and `"init_sigma": 0.5` into the file.
+
+In Python:
+
+- `hf` without Hartree-Fock data is an error, and so is any other name than `random` or `hf`. Before,
+  both started at random.
+- `VQESolver.effective_init_strategy` is gone; `init_strategy` now always holds the start that was used.
+
+`scripts/generate_ml_batch.py`: begin with a new state file, or old and new starts end up in one batch.
+
+---
 ## [3.4.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.4.0)
 
 A run now says what its result is worth: a success, stuck at Hartree-Fock, or not a state of your

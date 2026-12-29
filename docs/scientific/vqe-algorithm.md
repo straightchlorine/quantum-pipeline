@@ -131,8 +131,8 @@ Three ansatze are available from Qiskit's circuit library and selected with
   qubit count and the repetitions.
 - **What it costs** - nothing in it keeps the electron count fixed, so runs can
   end in states with the wrong number of electrons (see
-  [Failure Modes](#failure-modes)). Its Hartree-Fock start also stalls in some
-  runs at the default 2 repetitions (see
+  [Failure Modes](#failure-modes)). Its Hartree-Fock start can also stall at
+  the default 2 repetitions (see
   [The Stall at 2 Repetitions](#the-stall-at-2-repetitions)).
 
 `RealAmplitudes` is the same circuit with \(R_Y\) rotations only. As its name
@@ -180,21 +180,20 @@ A local optimiser stops at the nearest minimum it reaches from its starting
 point, and that need not be the lowest one. The starting angles \(\theta_0\)
 therefore matter.
 
-`--init-strategy` (default `random`) picks the start:
+`--init-strategy` picks the start:
 
-| Ansatz | `random` | `hf` |
-|--------|----------|------|
-| EfficientSU2, RealAmplitudes | Every angle uniform over \([0, 2\pi)\) | Angles found by a short classical search, so that the circuit outputs the Hartree-Fock state |
-| ExcitationPreserving | Hartree-Fock state plus a wide random nudge | Hartree-Fock state plus a narrow random nudge |
+- **`random`** - every angle is drawn uniformly from \([0, 2\pi)\). This is the
+  default for `EfficientSU2` and `RealAmplitudes`.
+- **`hf`** - the circuit starts in the Hartree-Fock state, and every angle then
+  gets a small random push. This is the default for `ExcitationPreserving`.
 
-The pipeline adds the nudge because zero angles give exactly the Hartree-Fock
-state, and its reasoning is that an optimiser started exactly there has no
-slope to follow. Both nudges keep the circuit in the right electron-number
-sector. Their sizes are in
-[Configuration](../usage/configuration.md#-init-strategy). For H\(_2\) at STO-3G
-the random start of `ExcitationPreserving` at the default 2 repetitions sits
-0.647 Ha above the Hartree-Fock energy without `--seed`, and between 0.09 and
-0.85 Ha for seeds 1 to 3.
+The push is there because most circuits have no slope exactly at the Hartree-Fock
+state, so a gradient optimiser would stop at once. `--init-sigma` sets its width
+in radians: the wider the push, the further from Hartree-Fock the run starts. For
+H\(_2\) at STO-3G and seeds 0 to 9, `ExcitationPreserving` at the default 2
+repetitions starts 0.004 to 0.125 Ha above the Hartree-Fock energy with `hf`, and
+0.60 to 1.22 Ha above it with `random`. This circuit keeps the electron number
+either way.
 
 A random start is simple but rarely exact. In the October 2026 rerun most of
 those runs stopped on the Hartree-Fock plateau; the outcomes are in
@@ -207,50 +206,49 @@ classical Hartree-Fock solution instead of a random point.
 
 #### How It Works
 
-A short classical search looks for angles at which the ansatz itself prepares
-the Hartree-Fock state. It maximises the fidelity, which measures how closely
-two states match (1 means identical). The number of attempts, their length and
-the fidelity at which the search stops are listed in
-[Configuration](../usage/configuration.md#-init-strategy).
+The pipeline works out the angles at which the ansatz itself prepares the
+Hartree-Fock state, exactly and in well under a second, and adds the push. Up to
+version 3.4.0 it looked for such angles with a classical search, which took hours
+at 20 qubits and only came close to the state; the benchmark pages describe runs
+that used it.
 
 #### Why Not Prepend the Circuit
 
 The first attempt, in v1.4.0, put the Hartree-Fock circuit in front of
 `EfficientSU2` and set every angle to zero. It did not work. At zero angles the
 rotations do nothing, but the CNOT gates still act and change the Hartree-Fock
-state (see the [changelog](../changelog.md#140)). The search above finds angles
-where the ansatz itself produces it.
+state (see the [changelog](../changelog.md#140)). The pipeline therefore uses
+angles at which the ansatz itself produces it.
 
 #### The Stall at 2 Repetitions
 
-- **What happens** - the search reproduces Hartree-Fock, so the optimiser starts
-  on the best classical answer. With `EfficientSU2` at the default 2
-  repetitions, the energy there barely changes when the angles move. A gradient
-  optimiser such as L-BFGS-B sees a slope below its tolerance, declares
-  convergence and returns the Hartree-Fock energy as the result.
+- **What happens** - the run starts next to the best classical answer. For
+  H\(_2\) and `EfficientSU2` at the default 2 repetitions, no small change of the
+  angles lowers the energy from there. A gradient optimiser such as L-BFGS-B goes
+  back to the Hartree-Fock energy, converges and returns it as the result.
 - **Why it goes unnoticed** - the run finishes without an error. Only the energy
-  is too high.
+  is too high, and the log names the outcome `hf_trap`.
 - **Spotting it** - a stalled run ends at the molecule's Hartree-Fock energy, in
   the [reference table](benchmarking.md#molecules-and-reference-energies). A run
   that escapes ends near FCI. The measured stall rates are in the table below.
-- **Remedies** - raise the repetitions with `--ansatz-reps 3`, switch to
-  `--ansatz ExcitationPreserving`, or change `--seed`. More repetitions make a
-  stall rarer but do not rule it out.
+- **Remedies** - raise the repetitions with `--ansatz-reps 3`, or switch to
+  `--ansatz ExcitationPreserving`. Another `--seed` does not help. For larger
+  molecules more repetitions may not be enough: LiH stalled with 2 and with 3
+  repetitions, for all six seeds tried.
 
-The rates below are for H\(_2\) at STO-3G with `--init-strategy hf` and
-`EfficientSU2`, on the analytic path with L-BFGS-B, up to 200 evaluations and
-seeds 0-9, measured in December 2026. The seeds that did not stall reached FCI.
-An earlier measurement in October 2026 gave 5 and 1.
+The rates below are for H\(_2\) at STO-3G with `--init-strategy hf` on the
+analytic path with L-BFGS-B, up to 200 evaluations and seeds 0-9, measured in
+December 2026. `RealAmplitudes` gives the same numbers. The seeds that did not
+stall reached the exact energy. With the search of version 3.4.0 it was 7 and 2.
 
 | Repetitions | Seeds that stalled at the Hartree-Fock energy |
 |-------------|-----------------------------------------------|
-| 2 (default) | 7 of 10 |
-| 3 | 2 of 10 |
+| 2 (default) | 10 of 10 |
+| 3 | 0 of 10 |
 
-**Limits.** The search covers `EfficientSU2` and `RealAmplitudes`. It falls back
-to random initialisation, with a warning, only when no Hartree-Fock data is
-available. It also costs time, and the fidelity it reaches degrades with system
-size. The measured values are in
+**Limits.** A Hartree-Fock start does not make a run reach the exact energy. What
+it changed in the October 2026 benchmark is in
+
 [Benchmarking](benchmarking.md#hartree-fock-start-at-sto-3g) and, at 20 qubits,
 [Benchmarking at 20 Qubits](benchmarking-20-qubits.md#time-and-the-cost-of-the-pre-optimisation).
 

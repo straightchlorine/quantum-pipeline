@@ -10,11 +10,12 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 from qiskit.circuit.library import EfficientSU2
-from qiskit.quantum_info import SparsePauliOp, Statevector, state_fidelity
+from qiskit.quantum_info import SparsePauliOp, Statevector
 from qiskit_aer import AerSimulator
 from scipy.optimize import OptimizeResult
 
-from quantum_pipeline.circuits import HFData, build_hf_initial_state
+from quantum_pipeline.circuits import HFData
+from quantum_pipeline.configs import settings
 from quantum_pipeline.configs.constants import (
     COBYLA_DEFAULT_MAXITER,
     LBFGSB_DEFAULT_MAXITER,
@@ -22,7 +23,12 @@ from quantum_pipeline.configs.constants import (
 )
 from quantum_pipeline.configs.defaults import DEFAULTS
 from quantum_pipeline.configs.module.backend import BackendConfig
-from quantum_pipeline.solvers.vqe_solver import MaxFunctionEvalsReachedError, VQESolver
+from quantum_pipeline.solvers.vqe_solver import (
+    InvalidSolverConfigError,
+    MaxFunctionEvalsReachedError,
+    VQESolver,
+    resolve_start,
+)
 from quantum_pipeline.structures.vqe_observation import (
     STOP_REASON_CONVERGED,
     STOP_REASON_MAX_EVALUATIONS,
@@ -176,76 +182,74 @@ class TestInitialParameters:
 
         assert not np.array_equal(self._start(solver), self._start(solver))
 
-    @pytest.mark.parametrize('seed', [None, 3])
-    @pytest.mark.parametrize('ansatz_type', ['EfficientSU2', 'RealAmplitudes'])
-    def test_hartree_fock_start_prepares_the_hartree_fock_state(
-        self, make_solver, ansatz_type, seed
-    ):
-        # one electron in one orbital: two qubits, so the search takes well under a second
-        hf_data = HFData(num_particles=(1, 0), num_spatial_orbitals=1)
-        solver = make_solver(
-            ansatz_type=ansatz_type,
-            init_strategy='hf',
-            hf_data=hf_data,
-            seed=seed,
-        )
-        ansatz = solver._build_ansatz(2)
-
-        params = solver._compute_initial_parameters(ansatz)
-
-        target = Statevector(build_hf_initial_state(hf_data))
-        assert state_fidelity(Statevector(ansatz.assign_parameters(params)), target) > 0.9999
-        assert solver.effective_init_strategy == 'hf'
-        # repeatable without a seed too: the search then uses seed 0
-        np.testing.assert_array_equal(params, solver._compute_initial_parameters(ansatz))
-
-    def test_hartree_fock_search_keeps_the_best_attempt(self, make_solver):
-        """No attempt reaches the threshold here, so all of them run and the best one wins."""
-        solver = make_solver(init_strategy='hf', hf_data=H2_LIKE)
-        attempts = [OptimizeResult(fun=-f, x=np.full(16, f)) for f in (0.3, 0.8, *[0.5] * 8)]
-
-        with patch('quantum_pipeline.solvers.vqe_solver.minimize', side_effect=attempts) as search:
-            params = self._start(solver)
-
-        assert search.call_count == 10
-        np.testing.assert_array_equal(params, np.full(16, 0.8))
-
-    def test_hartree_fock_search_needs_the_data(self, make_solver):
-        solver = make_solver(init_strategy='hf')
-
-        with pytest.raises(ValueError, match='HF data must be provided'):
-            solver._compute_hf_initial_parameters(solver._build_ansatz(4))
-
-    def test_hartree_fock_start_without_the_data_is_random_and_recorded_so(
-        self, make_solver, caplog
-    ):
-        solver = make_solver(init_strategy='hf')
-
-        with caplog.at_level(logging.WARNING):
-            params = self._start(solver)
-
-        np.testing.assert_array_equal(params, self._start(make_solver()))
-        assert solver.effective_init_strategy == 'random'
-        assert 'falling back to random' in caplog.text
-
-    @pytest.mark.parametrize(('init_strategy', 'width'), [('hf', 0.01), ('random', 0.5)])
-    def test_excitation_preserving_starts_near_hartree_fock(
-        self, make_solver, init_strategy, width
-    ):
-        """At exactly zero the gradient vanishes, so both strategies move away from it."""
-        for seed in (None, 0, 5):
+    @pytest.mark.parametrize('ansatz_type', settings.SUPPORTED_ANSATZE)
+    def test_hartree_fock_start_is_the_state_plus_a_seeded_push(self, make_solver, ansatz_type):
+        def start(sigma, seed):
             solver = make_solver(
-                ansatz_type='ExcitationPreserving',
-                init_strategy=init_strategy,
+                ansatz_type=ansatz_type,
+                init_strategy='hf',
+                init_sigma=sigma,
                 hf_data=H2_LIKE,
                 seed=seed,
             )
+            return self._start(solver)
 
-            start = self._start(solver)
+        exact = start(0, 7)
+        circuit = make_solver(ansatz_type=ansatz_type, hf_data=H2_LIKE)._build_ansatz(4)
+        prepared = Statevector(circuit.assign_parameters(exact))
+        assert prepared.probabilities_dict(decimals=12) == {'0101': 1.0}
 
-            expected = width * np.random.default_rng(seed or 0).standard_normal(len(start))
-            np.testing.assert_allclose(start, expected)
-            assert solver.effective_init_strategy == init_strategy
+        push = np.random.default_rng(7).standard_normal(len(exact))
+        np.testing.assert_allclose(start(0.25, 7) - exact, 0.25 * push, atol=1e-12)
+        # the same without a seed as with seed 0
+        np.testing.assert_array_equal(start(0.25, None), start(0.25, 0))
+
+    def test_excitation_preserving_can_start_at_random_too(self, make_solver):
+        solver = make_solver(
+            ansatz_type='ExcitationPreserving', init_strategy='random', hf_data=H2_LIKE, seed=5
+        )
+
+        start = self._start(solver)
+
+        expected = 2 * np.pi * np.random.default_rng(5).random(len(start))
+        np.testing.assert_array_equal(start, expected)
+
+    def test_hartree_fock_start_needs_the_data(self, make_solver):
+        with pytest.raises(ValueError, match='requires hf_data'):
+            self._start(make_solver(init_strategy='hf'))
+
+
+@pytest.mark.parametrize(
+    ('given', 'used'),
+    [
+        (('EfficientSU2', None, None), ('random', None)),
+        (('ExcitationPreserving', None, None), ('hf', 0.1)),
+        (('ExcitationPreserving', None, 0.5), ('hf', 0.5)),
+        (('ExcitationPreserving', 'random', None), ('random', None)),
+        (('RealAmplitudes', 'hf', None), ('hf', 0.1)),
+        (('RealAmplitudes', 'hf', 0), ('hf', 0.0)),
+    ],
+)
+def test_start_that_is_used(given, used):
+    assert resolve_start(*given) == used
+
+
+@pytest.mark.parametrize(
+    ('strategy', 'sigma', 'message'),
+    [
+        ('random', 0.1, 'this run is random'),
+        (None, 0.1, 'this run is random'),
+        ('hf', -0.1, 'at least 0'),
+        ('hf', float('nan'), 'at least 0'),
+        ('hf', float('inf'), 'at least 0'),
+        ('hf', '0.1', 'at least 0'),
+        ('hf', True, 'at least 0'),
+        ('hf_kick', None, "'random' or 'hf'"),
+    ],
+)
+def test_start_that_makes_no_sense_is_an_error(strategy, sigma, message):
+    with pytest.raises(InvalidSolverConfigError, match=message):
+        resolve_start('EfficientSU2', strategy, sigma)
 
 
 def _estimator(energy, std):

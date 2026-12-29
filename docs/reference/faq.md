@@ -114,16 +114,14 @@ it. Where another page owns the detail, the answer links to it.
     [Ansatz Construction](../scientific/vqe-algorithm.md#ansatz-construction).
 
 ??? question "What initialization strategies are available?"
-    `--init-strategy` takes `random` (the default), which starts every angle
-    uniformly in [0, 2pi), or `hf`, which first searches classically for angles at
-    which the ansatz prepares the Hartree-Fock state. The search runs for
-    `EfficientSU2` and `RealAmplitudes` and falls back to random, with a warning,
-    when no Hartree-Fock data is available; `ExcitationPreserving` always starts
-    from the Hartree-Fock state, and `hf` only narrows its random nudge. Neither
+    `--init-strategy random` starts every angle uniformly in [0, 2pi). `hf` starts
+    at the Hartree-Fock state plus a small random push, whose width you set with
+    [`--init-sigma`](../usage/configuration.md#-init-sigma). Without the flag
+    `ExcitationPreserving` uses `hf` and the other two circuits `random`. Neither
     start reliably reaches the exact energy (see
     [Benchmarking](../scientific/benchmarking.md#converged-energies)), and `hf`
-    with `EfficientSU2` can stall at the Hartree-Fock energy at the default 2
-    repetitions (see
+    with `EfficientSU2` or `RealAmplitudes` can stall at the Hartree-Fock energy at
+    the default 2 repetitions (see
     [The Stall at 2 Repetitions](../scientific/vqe-algorithm.md#the-stall-at-2-repetitions)).
     Results differ from seed to seed, so compare strategies over several seeds.
 
@@ -135,8 +133,8 @@ it. Where another page owns the detail, the answer links to it.
     end slightly apart: in the benchmark, identical reruns ended up to about
     3.5e-4 Ha apart, and the CPU and GPU lanes differed by similar amounts (see
     [Reproducibility](../scientific/benchmarking.md#reproducibility)). Without
-    `--seed` a random start differs on every run,
-    while the `hf` search and `ExcitationPreserving` use a fixed seed of 0.
+    `--seed` a random start differs on every run, while an `hf` start uses seed 0
+    for its push.
 
 ??? question "How do I run multiple simulations in parallel?"
     One command runs the molecules of a file one after another; `--molecule-index N`
@@ -261,10 +259,7 @@ it. Where another page owns the detail, the answer links to it.
     For an exact run of up to 16 qubits, leave `--gpu` off so the default
     L-BFGS-B takes the analytic path, which is far faster to converge than either
     Aer lane; above 16 qubits `--gpu` helps. `--convergence` with a looser `--threshold` (for example
-    `1e-4`) stops sooner at the cost of precision. `--init-strategy hf` needs
-    fewer evaluations but more wall time at STO-3G, because its pre-optimisation
-    costs more than it saves (see
-    [Benchmarking](../scientific/benchmarking.md#hartree-fock-start-at-sto-3g)).
+    `1e-4`) stops sooner at the cost of precision.
 
 ??? question "Why are my energy values different from reference literature?"
     Common causes: comparing the electronic energy with a total energy; a literature value computed in another basis set, since

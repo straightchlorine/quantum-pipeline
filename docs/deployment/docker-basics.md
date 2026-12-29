@@ -206,6 +206,7 @@ docker run --rm --gpus all \
 | `--ansatz <type>` | Ansatz type (`EfficientSU2`, `RealAmplitudes`, `ExcitationPreserving`) |
 | `--seed <n>` | Random seed for reproducible parameter initialization |
 | `--init-strategy <strategy>` | Parameter initialization (`random`, `hf`); use `hf` with `--ansatz-reps 3` (see [`--init-strategy`](../usage/configuration.md#-init-strategy)) |
+| `--init-sigma <radians>` | Width of the random push from the `hf` start (default `0.1`); see [`--init-sigma`](../usage/configuration.md#-init-sigma) |
 | `--log-level <level>` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `--report` | Generate a PDF report after simulation |
 | `--enable-performance-monitoring` | Enable resource monitoring |

@@ -31,7 +31,10 @@ DEFAULTS: dict[str, Any] = {
     'optimizer': 'L-BFGS-B',
     'ansatz_type': 'EfficientSU2',
     'seed': None,
-    'init_strategy': 'random',
+    # None: 'hf' for ExcitationPreserving, 'random' for the other circuits
+    'init_strategy': None,
+    # None: DEFAULT_INIT_SIGMA with 'hf'
+    'init_sigma': None,
     'geometry_scale': 1.0,
     # Off by default:
     # a frozen core changes the qubit count and the electronic energy (LiH by 7.80 Ha), **doesn't**
