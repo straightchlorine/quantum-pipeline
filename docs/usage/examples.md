@@ -261,7 +261,7 @@ quantum-pipeline \
     --report
 ```
 
-With the same `--seed` and configuration, exact runs on the analytic path give the same energies; on the Aer path identical reruns can end slightly apart (see [Reproducibility](../scientific/benchmarking.md#reproducibility)). Use `--report` to generate convergence plots for visual
+With the same `--seed` and configuration, exact runs on the analytic path give the same energies [on the same machine](configuration.md#-seed); on the Aer path identical reruns can end slightly apart (see [Reproducibility](../scientific/benchmarking.md#reproducibility)). Use `--report` to generate convergence plots for visual
 comparison.
 
 | Ansatz | Entangling layer | Starts without `--init-strategy` |

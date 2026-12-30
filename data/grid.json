@@ -1,0 +1,52 @@
+{
+  "molecule_file": "data/molecules.grid.json",
+  "basis": "sto3g",
+  "freeze_core": true,
+  "optimizer": "L-BFGS-B",
+  "max_steps": 300,
+  "max_evaluations": 30000,
+  "base_seed": 20260912,
+  "scales": [1.0, 1.25, 1.5],
+  "arms": [
+    {
+      "ansatz": "EfficientSU2",
+      "reps": 3,
+      "start": "random",
+      "sigma": null,
+      "seeds": 20,
+      "molecules": ["H2", "H4", "LiH", "BH", "HF", "H6", "BeH2", "H2O", "NH3"]
+    },
+    {
+      "ansatz": "EfficientSU2",
+      "reps": 3,
+      "start": "hf",
+      "sigma": 0.1,
+      "seeds": 5,
+      "molecules": ["H2", "H4", "LiH", "BH", "HF", "H6", "BeH2", "H2O", "NH3"]
+    },
+    {
+      "ansatz": "ExcitationPreserving",
+      "reps": 1,
+      "start": "random",
+      "sigma": null,
+      "seeds": 20,
+      "molecules": ["H2", "H4", "LiH", "BH", "HF", "H6", "BeH2", "H2O", "NH3"]
+    },
+    {
+      "ansatz": "ExcitationPreserving",
+      "reps": 1,
+      "start": "hf",
+      "sigma": 0.5,
+      "seeds": 20,
+      "molecules": ["H2", "H4", "LiH", "BH", "HF", "H6", "BeH2", "H2O", "NH3"]
+    },
+    {
+      "ansatz": "ExcitationPreserving",
+      "reps": 3,
+      "start": "hf",
+      "sigma": 0.1,
+      "seeds": 10,
+      "molecules": ["H2", "H4", "LiH", "BH", "HF"]
+    }
+  ]
+}

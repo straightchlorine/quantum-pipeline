@@ -10,6 +10,18 @@ Release notes for Quantum Pipeline, starting from version 1.4.0.
 For earlier versions, see the [GitHub releases](https://github.com/straightchlorine/quantum-pipeline/releases).
 
 ---
+## [3.5.1](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.5.1)
+
+The package works as in 3.5.0. New in the repository:
+
+- `scripts/run_grid.py` runs a whole grid of configurations and goes on where it stopped.
+- `data/grid.json` is the grid of the author's master's thesis: 1,905 runs.
+- `data/molecules.grid.json` also has H4 and H6, two chains of hydrogen atoms.
+
+The docs on [`--seed`](usage/configuration.md#-seed) now say that the same run also needs the same
+number of cores.
+
+---
 ## [3.5.0](https://github.com/straightchlorine/quantum-pipeline/releases/tag/3.5.0)
 
 `--init-strategy hf` now starts exactly at the Hartree-Fock state, at once, and you choose how far a

@@ -199,5 +199,43 @@
     "bond_angle_degrees": 120.0,
     "reference": "CCSD(T) D3h equilibrium",
     "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "H4",
+    "symbols": ["H", "H", "H", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.9],
+      [0.0, 0.0, 1.8],
+      [0.0, 0.0, 2.7]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [1.008, 1.008, 1.008, 1.008],
+    "expected_qubits": 8,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "reference": "Model, not a stable molecule: a chain with 0.9 angstrom between neighbours",
+    "scales": [1.0, 1.25, 1.5]
+  },
+  {
+    "name": "H6",
+    "symbols": ["H", "H", "H", "H", "H", "H"],
+    "coords": [
+      [0.0, 0.0, 0.0],
+      [0.0, 0.0, 0.9],
+      [0.0, 0.0, 1.8],
+      [0.0, 0.0, 2.7],
+      [0.0, 0.0, 3.6],
+      [0.0, 0.0, 4.5]
+    ],
+    "multiplicity": 1,
+    "charge": 0,
+    "units": "angstrom",
+    "masses": [1.008, 1.008, 1.008, 1.008, 1.008, 1.008],
+    "expected_qubits": 12,
+    "qubit_convention": "frozen_core_jordan_wigner",
+    "reference": "Model, not a stable molecule: a chain with 0.9 angstrom between neighbours",
+    "scales": [1.0, 1.25, 1.5]
   }
 ]

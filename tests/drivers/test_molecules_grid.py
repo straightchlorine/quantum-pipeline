@@ -12,7 +12,8 @@ from quantum_pipeline.runners.vqe_runner import VQERunner
 from quantum_pipeline.structures.molecule import MoleculeInfo
 
 GRID = 'data/molecules.grid.json'
-SPECIES = {'H2', 'H3+', 'LiH', 'BH', 'HF', 'OH-', 'BeH2', 'NH2-', 'H2O', 'NH3', 'BH3'}
+CHAINS = {'H4', 'H6'}
+SPECIES = CHAINS | {'H2', 'H3+', 'LiH', 'BH', 'HF', 'OH-', 'BeH2', 'NH2-', 'H2O', 'NH3', 'BH3'}
 ORBITALS = {'H': 1, 'Li': 5, 'Be': 5, 'B': 5, 'N': 5, 'O': 5, 'F': 5}
 CORES = {'H': 0, 'Li': 1, 'Be': 1, 'B': 1, 'N': 1, 'O': 1, 'F': 1}
 ANGLE_ROWS = {'BeH2', 'NH2-', 'H2O', 'NH3', 'BH3'}
@@ -28,13 +29,16 @@ def _angle(a, b, c):
     return float(np.degrees(np.arccos(v1 @ v2 / (np.linalg.norm(v1) * np.linalg.norm(v2)))))
 
 
-def test_file_has_the_eleven_screened_species():
-    assert {e['name'] for e in _entries()} == SPECIES
+def test_file_has_the_screened_species():
+    names = [e['name'] for e in _entries()]
+    assert set(names) == SPECIES
+    # --molecule-index picks by position, so new ones go to the end
+    assert names[-2:] == ['H4', 'H6']
 
 
 def test_every_entry_loads_as_molecule_info():
     molecules = load_molecule(GRID)
-    assert len(molecules) == 11
+    assert len(molecules) == len(SPECIES)
     assert all(isinstance(m, MoleculeInfo) and m.units == 'angstrom' for m in molecules)
 
 
@@ -54,6 +58,10 @@ def test_symmetry_equivalent_bond_lengths_agree():
         c = np.asarray(e['coords'])
         if e['name'] == 'H3+':
             d = [np.linalg.norm(c[i] - c[j]) for i, j in combinations(range(3), 2)]
+        elif e['name'] in CHAINS:
+            d = np.linalg.norm(np.diff(c, axis=0), axis=1)
+            # straight, not bent
+            assert np.linalg.norm(c[-1] - c[0]) == pytest.approx(sum(d))
         else:
             d = [np.linalg.norm(c[i] - c[0]) for i in range(1, len(c))]
         assert max(d) - min(d) < 1e-5, e['name']
@@ -63,7 +71,9 @@ def test_equilibrium_bond_lengths_match_the_documented_values():
     for e in _entries():
         c = np.asarray(e['coords'])
         bond = np.linalg.norm(c[1] - c[2] if e['name'] == 'H3+' else c[1] - c[0])
-        assert bond == pytest.approx(e['experimental_bond_length_angstrom'], abs=1e-6), e['name']
+        # the chains are a model, no experiment has measured them
+        documented = 0.9 if e['name'] in CHAINS else e['experimental_bond_length_angstrom']
+        assert bond == pytest.approx(documented, abs=1e-6), e['name']
         assert e['reference']
 
 

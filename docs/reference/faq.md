@@ -129,7 +129,7 @@ it. Where another page owns the detail, the answer links to it.
     With `--seed` the starting angles, and the simulator and transpiler where the
     run uses them, are seeded, so a rerun starts from the same point. On the
     analytic path two such runs agree bit for bit, in any process on one machine with the
-    same library versions. On the Aer path they can
+    same library versions and number of cores. On the Aer path they can
     end slightly apart: in the benchmark, identical reruns ended up to about
     3.5e-4 Ha apart, and the CPU and GPU lanes differed by similar amounts (see
     [Reproducibility](../scientific/benchmarking.md#reproducibility)). Without

@@ -203,12 +203,12 @@ quantum-pipeline -f data/molecules.grid.json --freeze-core --geometry-scale 1.25
 
 A stretched molecule is harder for Hartree-Fock. The
 [correlation energy](../scientific/vqe-algorithm.md#ansatz-construction), the part it
-misses, grows with the factor for all 11 molecules in that file. For H\(_2\)O it is
+misses, grows with the factor for every molecule in that file. For H\(_2\)O it is
 50 mHa at 1.0 and 150 mHa at 1.5, computed with PySCF at STO-3G with a frozen core.
 
 Factors from 0.1 to 10.0 are accepted, but not every one gives a result. When
 Hartree-Fock does not converge, that molecule fails with an error and the run goes on
-with the next one. At STO-3G this happens at 3.0 for BH, HF and OH\(^-\).
+with the next one. At STO-3G this happens at 3.0 for HF and OH\(^-\), and on some machines for BH.
 
 ## VQE Flags
 
@@ -411,7 +411,8 @@ A negative value, or `--init-sigma` with a `random` start, exits with code 2.
 ### `--seed`
 
 Random seed for reproducible parameter initialization; on the analytic path the same seed
-gives the same run bit for bit, in any process on one machine with the same library versions.
+gives the same run bit for bit, in any process on one machine with the same library versions
+and the same number of cores: a container limited to fewer cores differs in the last digits.
 Must be a non-negative integer; a negative value exits with code 2. Default: `None` (random).
 Without this flag a `random` start is different every time, while `--init-strategy hf`
 uses seed 0, so its push is the same every time.
