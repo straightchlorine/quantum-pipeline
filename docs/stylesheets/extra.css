@@ -1,14 +1,27 @@
-:root {
-  --md-primary-fg-color: #3f51b5;
-  --md-accent-fg-color: #673ab7;
+/* Theme colours come from docs/assets/favicon.svg: its tile is the dark background, its mark the accent.
+   The mark is mid-tone, so the dark header keeps white text and dark links use a lighter tint. */
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #5e35b1;
+  --md-primary-fg-color--light: #7c4dff;
+  --md-primary-fg-color--dark: #4527a0;
+  --md-accent-fg-color: #7c4dff;
+  --md-typeset-a-color: #4527a0;
 }
 
-/* Header logo - white on colored header */
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #7c4dff;
+  --md-primary-fg-color--light: #b39dff;
+  --md-primary-fg-color--dark: #4527a0;
+  --md-accent-fg-color: #d1c4ff;
+  --md-typeset-a-color: #b39dff;
+  --md-default-bg-color: #150f26;
+  --md-code-bg-color: #201739;
+}
+
 .md-header__button.md-logo img {
   height: 1.5rem;
   width: auto;
   object-fit: contain;
-  filter: brightness(0) invert(1);
 }
 
 .md-typeset code {

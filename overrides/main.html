@@ -13,6 +13,7 @@
     {% set og_title = t ~ " - " ~ config.site_name if t else config.site_name %}
     {% set og_desc = page.meta.description if page.meta.description else config.site_description %}
     {% set og_image = site ~ "assets/images/social/" ~ (page.file.src_uri | replace(".md", ".png")) %}
+    <meta property="og:site_name" content="{{ config.site_name }}">
     <meta property="og:locale" content="en_US">
     <script type="application/ld+json">
     {

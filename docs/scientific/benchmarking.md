@@ -1,6 +1,6 @@
 ---
 title: "Benchmarking Results: VQE Speed, Accuracy"
-description: "Benchmark results from the October 2026 rerun: GPU speedups, analytic-gradient timings, where VQE runs stop relative to Hartree-Fock and FCI, and the Hartree-Fock start."
+description: "Benchmark results from the October 2026 rerun: GPU speedups, analytic-gradient timings, and where VQE runs stop relative to Hartree-Fock and FCI."
 ---
 
 # Benchmarking Results

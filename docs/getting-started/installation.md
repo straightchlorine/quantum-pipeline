@@ -1,6 +1,6 @@
 ---
 title: "Installation: PyPI, Source and Docker"
-description: "Install Quantum Pipeline from PyPI, from source with PDM or pip, or in Docker, and check the Python 3.10 to 3.14 and optional NVIDIA GPU requirements before running."
+description: "Install Quantum Pipeline from PyPI, from source with PDM or pip, or in Docker, and check the Python 3.10 to 3.14 and optional NVIDIA GPU requirements."
 ---
 
 # Installation

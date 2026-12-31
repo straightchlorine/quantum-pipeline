@@ -1,6 +1,6 @@
 ---
 title: "Optimizers: COBYLA, L-BFGS-B and More"
-description: "The ten optimisers the pipeline offers for VQE, which need a gradient, how --max-steps, --max-evaluations and --convergence set their SciPy options, and which were actually run."
+description: "The ten optimisers the pipeline offers for VQE: which need a gradient, how the stopping flags set their SciPy options, and which were actually run."
 ---
 
 # Optimizers

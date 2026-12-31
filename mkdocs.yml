@@ -22,15 +22,15 @@ theme:
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: indigo
-      accent: deep purple
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: indigo
-      accent: deep purple
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
@@ -69,7 +69,10 @@ theme:
 plugins:
   - search:
       lang: en
-  - social
+  - social:
+      cards_layout_options:
+        background_color: "#150f26"
+        color: "#ffffff"
   - privacy:
       assets_exclude:
         - qp-docs.codextechnologies.org/*

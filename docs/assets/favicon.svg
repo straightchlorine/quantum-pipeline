@@ -1,4 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="314 314 574 574" width="32" height="32">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="214 214 774 774" width="64" height="64">
+  <rect x="214" y="214" width="774" height="774" rx="169" fill="#150f26"/>
   <!-- Quantum Pipeline – Favicon (center quantum node only) -->
   <g transform="translate(0,1124) scale(0.1,-0.1)" stroke="none">
     <path fill="#7C4DFF" d="M5390 7886 c-780 -91 -1438 -541 -1794 -1227 -266 -512 -324 -1121
